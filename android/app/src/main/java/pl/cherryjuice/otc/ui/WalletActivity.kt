@@ -28,6 +28,10 @@ import pl.cherryjuice.otc.debug.MainActivity
 import pl.cherryjuice.otc.issuer.*
 import pl.cherryjuice.otc.payment.*
 import pl.cherryjuice.otc.protocol.Bytes
+import pl.cherryjuice.otc.protocol.ProtocolSchema
+import pl.cherryjuice.otc.protocol.dict
+import pl.cherryjuice.otc.protocol.array
+import pl.cherryjuice.otc.protocol.uintValue
 import pl.cherryjuice.otc.transport.*
 import pl.cherryjuice.otc.wallet.*
 import kotlin.coroutines.resume
@@ -60,6 +64,9 @@ class WalletActivity:Activity() {
     private val muted get()=if(light)Color.rgb(71,85,105) else pale
     private val accent get()=if(light)blue else Color.WHITE
     private enum class Step { WELCOME, HARDWARE, PROFILE, SECURITY, ISSUER }
+    private enum class Page { HOME, PAYMENTS, HISTORY, FUNDS, SETTLEMENT, SETTINGS }
+    private var page=Page.HOME
+    private lateinit var shell:LinearLayout
     private var step=Step.WELCOME
     private var profileChoice:HardwareProfile?=null
     private var experimentalAccepted=false
@@ -77,6 +84,7 @@ class WalletActivity:Activity() {
         setup=LocalSetup(this)
         savedInstanceState?.let { state ->
             step=Step.entries.firstOrNull{it.name==state.getString("step")}?:Step.WELCOME
+            page=Page.entries.firstOrNull{it.name==state.getString("page")}?:Page.HOME
             profileChoice=HardwareProfile.entries.firstOrNull{it.name==state.getString("profile")}
             experimentalAccepted=state.getBoolean("experimental")
             securityAccepted=state.getBoolean("security")
@@ -104,7 +112,7 @@ class WalletActivity:Activity() {
 
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("step",step.name);outState.putString("profile",profileChoice?.name)
+        outState.putString("step",step.name);outState.putString("profile",profileChoice?.name);outState.putString("page",page.name)
         outState.putBoolean("experimental",experimentalAccepted);outState.putBoolean("security",securityAccepted)
         outState.putString("name",draftName);outState.putString("url",draftUrl)
         outState.putString("network",draftNetwork);outState.putString("issuer",draftIssuer)
@@ -121,19 +129,22 @@ class WalletActivity:Activity() {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(24),dp(16),dp(24),dp(24))
         }
-        val scroll=ScrollView(this).apply {
-            isFillViewport=true;setBackgroundColor(if(light)lightBg else navy);addView(root)
+        shell=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            setBackgroundColor(if(light)lightBg else navy)
         }
-        setContentView(scroll)
+        val scroll=ScrollView(this).apply {isFillViewport=true;addView(root)}
+        shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        setContentView(shell)
         val mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if(light)mask else 0,mask)
-        scroll.setOnApplyWindowInsetsListener { view,insets ->
+        shell.setOnApplyWindowInsetsListener { view,insets ->
             val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val ime=insets.getInsets(WindowInsets.Type.ime())
             view.setPadding(bars.left,bars.top,bars.right,maxOf(bars.bottom,ime.bottom))
             insets
         }
-        scroll.requestApplyInsets()
+        shell.requestApplyInsets()
     }
     private fun text(value:String,size:Float=18f,color:Int=foreground,target:LinearLayout=root,
                      bold:Boolean=false,center:Boolean=false):TextView=TextView(this).apply {
@@ -189,6 +200,26 @@ class WalletActivity:Activity() {
     private fun heading(title:String,subtitle:String) {
         text(title,30f,bold=true);text(subtitle,18f,muted)
     }
+    private fun navigate(destination:Page) {
+        if(work?.isActive==true)return
+        page=destination
+        launchAction("Odczyt portfela…"){""}
+    }
+    private fun navigation() {
+        val nav=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER
+            setPadding(dp(4),0,dp(4),dp(4))
+            background=rounded(darkCard,32,Color.rgb(64,82,130))
+        }
+        shell.addView(nav,LinearLayout.LayoutParams(-1,-2).apply {
+            leftMargin=dp(16);rightMargin=dp(16);bottomMargin=dp(8)
+        })
+        listOf(Page.HOME to "Portfel",Page.HISTORY to "Historia",Page.PAYMENTS to "Płatności").forEach { (dest,label) ->
+            button(label,page!=dest,nav,1f){navigate(dest)}.apply {
+                textSize=16f;contentDescription=label+if(page==dest)", wybrano" else ""
+            }
+        }
+    }
     private fun diagnostics() { startActivity(Intent(this,MainActivity::class.java)) }
     private fun safeError(e:Throwable):String=e.message?.take(160)?.replace(Regex("[\\r\\n]")," ")?:e.javaClass.simpleName
 
@@ -199,8 +230,19 @@ class WalletActivity:Activity() {
         val snapshot=withContext(Dispatchers.IO) {
             val trust=wallet.trust.current()
             val now=(System.currentTimeMillis()/1000).coerceAtLeast(0).toULong()
-            Snapshot(wallet.wallet.balance(),wallet.wallet.listCoins(),wallet.wallet.pendingDeliveries(),
-                trust.snapshot.version,trust.stale(now),wallet.wallet.resumableTransfers(),wallet.wallet.onlineIntents())
+            val pending=wallet.wallet.pendingDeliveries()
+            val pendingAmount=runCatching {
+                ProtocolSchema.checkedSum(pending.map {
+                    val tx=ProtocolSchema.decode(ProtocolSchema.Type.TRANSACTION,it.transaction.copy())
+                    tx[0].dict()[7].array().first().dict()[0].uintValue()
+                })
+            }.getOrNull()
+            Snapshot(wallet.wallet.balance(),wallet.wallet.listCoins(),pending,
+                trust.snapshot.version,trust.stale(now),wallet.wallet.resumableTransfers(),wallet.wallet.onlineIntents(),
+                if(now>=trust.issuedAtSeconds)now-trust.issuedAtSeconds else null,
+                wallet.identity.walletId in trust.snapshot.revokedWallets,
+                wallet.identity.walletId.hex().take(12),pendingAmount,
+                if(page==Page.SETTLEMENT)wallet.wallet.settlementProofs().size else null)
         }
         if(justRegistered) {
             screen()
@@ -216,67 +258,141 @@ class WalletActivity:Activity() {
             return
         }
         screen()
-        text("UnplugPay",28f,bold=true)
-        text((c?.pseudonym?:"Portfel")+"  ·  "+(c?.profile?.name?:""),14f,muted)
-        text("Dostępne środki",15f,muted)
-        text(PaymentEngine.formatAmount(snapshot.balance)+" OTC-TEST",32f,accent)
-        text(if(online())"Internet dostępny — płatności nadal bezpośrednie" else "OFFLINE — płatności bez Internetu",14f,muted)
-        text("Wersja zaufania: "+snapshot.version+(if(snapshot.stale)" · nieaktualna (ostrzeżenie)" else ""),14f,muted)
-        text("Eksperymentalny prototyp · bez prawdziwych pieniędzy",13f,muted)
-        status=text(message.ifBlank { "Gotowy do operacji" },16f)
-        button("Zapłać") {
+        text("UnplugPay",26f,bold=true)
+        text("Portfel testowy · "+(c?.pseudonym?:"Portfel"),16f,pale)
+        status=text(message.ifBlank { " " },18f,
+            if(message.startsWith("Operacja niepotwierdzona"))Color.rgb(255,195,166) else pale)
+        if(snapshot.blocked) {
+            val card=panel()
+            text("Portfel odwołany",22f,Color.rgb(255,195,166),card,true)
+            text("Nowe płatności są zablokowane. Możesz przesłać dowody emitentowi.",18f,pale,card)
+        }
+        fun paymentButtons() {
+            val actionRow=row()
+        button("Zapłać",target=actionRow,weight=1f) {
+            page=Page.PAYMENTS
             launchAction("Wyszukiwanie odbiorcy…") {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(false) { session ->
                     outcome(engine.pay(this@WalletActivity,session){amount,name ->
-                        ask("Potwierdź płatność",PaymentEngine.formatAmount(amount)+" OTC-TEST dla "+name)
+                        ask("Potwierdź płatność","Odbiorca: "+name+"\nKwota: "+format(amount)+" OTC-TEST\n\nPłatność jest nieodwracalna. Następnie potwierdzisz podpis systemowym PIN-em lub biometrią.")
                     })
                 }
             }
-        }
-        button("Odbierz") {
+        }.isEnabled=!snapshot.blocked && snapshot.balance>0uL
+        button("Odbierz",true,actionRow,1f) {
+            page=Page.PAYMENTS
             launchAction("Odbieranie…") {
                 val amount=askAmount("Kwota do odebrania")?:return@launchAction "Anulowano"
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(true){ session->outcome(engine.receive(session,amount)) }
             }
+        }.isEnabled=!snapshot.blocked
         }
+        when(page) {
+            Page.HOME -> {
+                heading("Witaj, "+(c?.pseudonym?:""),if(online())"Internet dostępny" else "OFFLINE · płatności bez Internetu")
+                val card=panel()
+                text("Dostępne środki",18f,pale,card)
+                text(format(snapshot.balance),46f,target=card,bold=true)
+                text("OTC-TEST · bez rzeczywistych pieniędzy",16f,pale,card)
+                paymentButtons()
+                val trust=panel()
+                text("Pakiet zaufania v"+snapshot.version,20f,
+                    if(snapshot.stale)Color.rgb(255,202,127) else Color.rgb(169,240,211),trust,true)
+                text("Wiek pakietu: "+trustAge(snapshot.age),18f,pale,trust)
+                if(snapshot.stale)text("Pakiet nieaktualny — ostrzeżenie, nie blokada płatności.",18f,pale,trust)
+                val transfers=panel()
+                text("Stan operacji",22f,target=transfers,bold=true)
+                text("Niedostarczone płatności: "+snapshot.pending.size,18f,pale,transfers)
+                snapshot.pendingAmount?.let { text("Kwota niedostarczonych: "+format(it)+" OTC-TEST",16f,pale,transfers) }
+                val uncertain=snapshot.coins.filter{it.state==CoinState.UNCERTAIN}
+                val uncertainAmount=runCatching{ProtocolSchema.checkedSum(uncertain.map{it.coin.output.amount})}.getOrNull()
+                text("Niepewne wejścia: "+uncertain.size+
+                    (uncertainAmount?.let{" · "+format(it)+" OTC-TEST" }?:""),18f,pale,transfers)
+                text("Wnioski online: "+snapshot.onlineIntents.size,18f,pale,transfers)
+                if(snapshot.pending.isNotEmpty()||snapshot.signing.isNotEmpty())
+                    button("Sprawdź status transferu",true,transfers){navigate(Page.PAYMENTS)}
+                button("Zarządzaj środkami",true){navigate(Page.FUNDS)}
+                button("Rozlicz",true){navigate(Page.SETTLEMENT)}
+                button("Bezpieczeństwo",true){navigate(Page.SETTINGS)}
+                button("Odśwież saldo",true){navigate(Page.HOME)}
+            }
+            Page.PAYMENTS -> {
+                heading("Płatności","Bezpośrednie połączenie między telefonami")
+                paymentButtons()
+                text("Status transferów",24f,bold=true)
+                if(snapshot.pending.isEmpty()&&snapshot.signing.isEmpty())text("Brak transferów wymagających wznowienia.",18f,pale)
         button("Ponów odbiór oczekującej płatności") {
             launchAction("Wznawianie odbioru…") {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(true){ session->outcome(engine.receive(session,0uL)) }
             }
         }
-        if(snapshot.pending.isNotEmpty()) button("Ponów dostarczenie ("+snapshot.pending.size+")") {
+        snapshot.pending.forEach { pending ->
+            val card=panel()
+            text("Oczekuje na dostarczenie",22f,Color.rgb(255,202,127),card,true)
+            text("Transfer "+pending.txId.hex().take(12),16f,pale,card)
+            text("Podpis zapisany. Nie twórz nowej płatności.",18f,pale,card)
+            button("Wznów dostarczenie",target=card) {
             launchAction("Wznawianie dostarczenia…") {
-                val pending=snapshot.pending.first()
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(false){ session->outcome(engine.retry(session,pending)) }
             }
         }
-        if(snapshot.signing.isNotEmpty()) {
-            button("Dokończ podpisywanie ("+snapshot.signing.size+")") {
+            }
+        snapshot.signing.forEach { plan ->
+            val card=panel()
+            text("Niedokończone podpisy",22f,Color.rgb(255,202,127),card,true)
+            text(format(plan.amount)+" OTC-TEST · "+plan.peerName,18f,pale,card)
+            button("Dokończ tę płatność",target=card) {
                 launchAction("Kontynuowanie podpisów…") {
-                    val plan=snapshot.signing.first()
                     val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                     outcome(engine.finishSigning(this@WalletActivity,plan){amount,name->
                         ask("Dokończ tę samą płatność",PaymentEngine.formatAmount(amount)+" OTC-TEST dla "+name)
                     })
                 }
             }
-            button("Anuluj niepodpisany intent") {
+            button("Anuluj niepodpisany intent",true,card) {
                 launchAction("Anulowanie…") {
-                    val plan=snapshot.signing.first()
                     if(!ask("Anuluj przygotowanie","Możliwe tylko przed rozpoczęciem podpisu."))return@launchAction "Anulowano operację"
                     if(withContext(Dispatchers.IO){wallet.wallet.cancelUnsigned(plan.txId)})"Przygotowanie anulowane"
                     else "Nie można odblokować już podpisywanych wejść"
                 }
             }
         }
+            }
+            Page.HISTORY -> {
+                heading("Historia","Monety zapisane w tym portfelu")
+                text("Historia stanów monet, nie wyciąg bankowy.",16f,pale)
+                if(snapshot.coins.isEmpty())text("Brak zapisanych monet",18f,pale)
+                snapshot.coins.takeLast(100).reversed().forEach { coin ->
+                    val card=panel()
+                    text(format(coin.coin.output.amount)+" OTC-TEST",22f,target=card,bold=true)
+                    text(stateLabel(coin.state),18f,if(coin.state==CoinState.AVAILABLE)Color.rgb(169,240,211)
+                        else if(coin.state in listOf(CoinState.QUARANTINED,CoinState.LOST))Color.rgb(255,195,166)
+                        else pale,card)
+                    text("Moneta "+coin.coin.coinId.hex().take(12),14f,pale,card)
+                }
+                if(snapshot.coins.size>100)text("Pokazano 100 ostatnich zapisów.",16f,pale)
+                button("Odśwież historię",true){navigate(Page.HISTORY)}
+            }
+            Page.FUNDS -> {
+                heading("Zarządzaj środkami","Emisja, wykup i odświeżanie wymagają Internetu")
+                text(format(snapshot.balance)+" OTC-TEST",36f,bold=true)
+                if(!online())text("Brak Internetu. Możesz nadal wykonywać płatności offline.",18f,pale)
+        button("Zasil portfel testowy (online)") {
+            launchAction("Emisja testowa…") {
+                require(online()){"Wymagany Internet"}
+                val amount=askAmount("Kwota emisji")?:return@launchAction "Anulowano"
+                MintClient(this@WalletActivity,setup,wallet).mint(amount)
+                "Zweryfikowana emisja zapisana"
+            }
+        }.isEnabled=!snapshot.blocked
         val available=snapshot.coins.filter{it.state==CoinState.AVAILABLE}
         if(available.isNotEmpty()) {
             listOf(OnlineKind.REDEEM to "Wykup monetę (online)",OnlineKind.REFRESH to "Odśwież monetę (online)").forEach { (kind,label)->
-                button(label) {
+                button(label,true) {
                     launchAction(label+"…") {
                         require(online()) { "Wymagany Internet" }
                         val selected=chooseCoin(available)?:return@launchAction "Anulowano"
@@ -284,16 +400,30 @@ class WalletActivity:Activity() {
                             return@launchAction "Anulowano"
                         val op=OnlineOperations(this@WalletActivity,wallet,requireNotNull(c).profile)
                         val intent=op.prepare(kind,selected.coin.coinId)
+                        page=Page.SETTLEMENT
                         if(op.authorize(this@WalletActivity,intent))"Podpisany wniosek zapisany — prześlij raport"
                         else "Wniosek niepewny lub klucz utracony; saldo nie zostało przywrócone"
                     }
-                }
+                }.isEnabled=!snapshot.blocked
             }
         }
-        snapshot.onlineIntents.firstOrNull{it.state=="PREPARED"}?.let{intent->
+                text("Odświeżanie skraca historię monety, nie zwiększa jej wartości.",18f,pale)
+                button("Rozliczenie wniosków",true){navigate(Page.SETTLEMENT)}
+                button("Wróć do portfela",true){navigate(Page.HOME)}
+            }
+            Page.SETTLEMENT -> {
+                heading("Rozliczenie","Prześlij dowody i wnioski do emitenta")
+                val card=panel()
+                text("Zapisane grafy dowodowe: "+(snapshot.proofCount?:0),18f,target=card)
+                text("Wnioski online: "+snapshot.onlineIntents.size,18f,pale,card)
+                text("Liczba grafów nie jest liczbą nierozliczonych transakcji.",16f,pale,card)
+                snapshot.onlineIntents.forEach{ text(it.kind.name+" · "+it.state,16f,pale,card) }
+                if(!online())text("Połącz się z Internetem, aby rozliczyć operacje.",18f,pale)
+        snapshot.onlineIntents.filter{it.state=="PREPARED"}.forEach{intent->
+            text(intent.kind.name+" · przygotowany",18f,pale)
             button("Wznów przygotowany wniosek online"){
                 launchAction("Wznawianie wniosku…"){
-                    require(online())
+                    require(online()){"Wymagany Internet"}
                     val op=OnlineOperations(this@WalletActivity,wallet,requireNotNull(c).profile)
                     if(op.authorize(this@WalletActivity,intent))"Wniosek podpisany; prześlij raport" else "Podpis niepewny"
                 }
@@ -304,33 +434,40 @@ class WalletActivity:Activity() {
                 }
             }
         }
-        button("Zasil portfel testowy (online)") {
-            launchAction("Emisja testowa…") {
-                val amount=askAmount("Kwota emisji")?:return@launchAction "Anulowano"
-                MintClient(this@WalletActivity,setup,wallet).mint(amount)
-                "Zweryfikowana emisja zapisana"
-            }
-        }
         button("Prześlij raport rozliczeniowy (online)") {
             launchAction("Wysyłanie raportu…") {
+                require(online()){"Wymagany Internet"}
                 SettlementClient(this@WalletActivity,wallet,IssuerHttpClient(requireNotNull(c).url)).upload()
                 "Zweryfikowano podpisaną odpowiedź emitenta; sprawdź stan monet"
             }
         }
-        button("Odśwież saldo") { launchAction("Odczyt portfela…"){ "Saldo odczytane" } }
-        text("Historia monet i ich stan",20f)
-        if(snapshot.coins.isEmpty())text("Brak zapisanych monet",14f,muted)
-        snapshot.coins.takeLast(100).reversed().forEach { coin ->
-            text(PaymentEngine.formatAmount(coin.coin.output.amount)+" OTC-TEST · "+stateLabel(coin.state),14f,muted)
+                button("Wróć do portfela",true){navigate(Page.HOME)}
+            }
+            Page.SETTINGS -> {
+                heading("Bezpieczeństwo","Stan portfela i urządzenia")
+                val card=panel()
+                text("Portfel "+snapshot.walletId,18f,target=card,bold=true)
+                text(if(snapshot.blocked)"Certyfikat: odwołany" else "Certyfikat: zarejestrowany, brak znanego odwołania",18f,pale,card)
+                text("Profil "+c?.profile?.name+" · eksperymentalny",18f,pale,card)
+                text("Pakiet zaufania v"+snapshot.version+" · "+trustAge(snapshot.age),18f,pale,card)
+                text(if(secure())"Blokada ekranu aktywna" else "Brak bezpiecznej blokady ekranu",18f,pale,card)
+                text("Wyłączenie blokady ekranu może trwale unieważnić klucze monet.",18f,Color.rgb(255,202,127),card)
+                button("Diagnostyka sprzętu",true){diagnostics()}
+                button("Wróć do portfela",true){navigate(Page.HOME)}
+            }
         }
-        if(snapshot.onlineIntents.isNotEmpty()) {
-            text("Wnioski online",20f)
-            snapshot.onlineIntents.forEach{ text(it.kind.name+" · "+it.state,14f,muted) }
-        }
-        button("Diagnostyka sprzętu"){diagnostics()}
+        navigation()
+    }
+    private fun format(value:ULong)=PaymentEngine.formatAmount(value).replace('.',',')
+    private fun trustAge(seconds:ULong?):String=when {
+        seconds==null->"nieznany (sprawdź zegar urządzenia)"
+        seconds>=86400uL->(seconds/86400uL).toString()+" dni"
+        seconds>=3600uL->(seconds/3600uL).toString()+" godz."
+        else->(seconds/60uL).toString()+" min"
     }
     private data class Snapshot(val balance:ULong,val coins:List<LocalCoin>,val pending:List<PendingDelivery>,
-                                val version:ULong,val stale:Boolean,val signing:List<SigningPlan>,val onlineIntents:List<OnlineIntent>)
+                                val version:ULong,val stale:Boolean,val signing:List<SigningPlan>,val onlineIntents:List<OnlineIntent>,
+                                val age:ULong?,val blocked:Boolean,val walletId:String,val pendingAmount:ULong?,val proofCount:Int?)
     private fun stateLabel(s:CoinState):String=when(s) {
         CoinState.AVAILABLE->"dostępna"
         CoinState.PREPARED,CoinState.SIGNING,CoinState.SIGNATURE_SAVED->"zablokowana do płatności"
@@ -519,6 +656,9 @@ class WalletActivity:Activity() {
             status.text="Operacja w toku. Przerwanie łączności nie przywraca podpisanych środków."
             return
         }
+        if(runtime!=null&&(page!=Page.HOME||justRegistered)) {
+            justRegistered=false;navigate(Page.HOME);return
+        }
         if(runtime==null&&setup.config()==null&&step!=Step.WELCOME) {
             goStep(Step.entries[step.ordinal-1]);return
         }
@@ -541,8 +681,10 @@ class WalletActivity:Activity() {
         val adapter=NearbyTransport(this);radio=adapter
         try {
             val session=if(receiver)adapter.advertise() else adapter.discover()
-            val ok=ask("Porównaj kod na obu telefonach",session.authToken+"\nPotwierdź tylko, jeśli kody są takie same.")
+            val ok=ask("Porównaj kod na obu telefonach",session.authToken+"\n\nPotwierdź wyłącznie, jeśli kod jest identyczny na obu ekranach.")
             session.accept(ok)
+            if(!ok)return "Odrzucono połączenie przed podpisem"
+            status.text="Uwierzytelnianie i weryfikacja płatności…"
             return action(session)
         } finally { adapter.close();radio=null }
     }
