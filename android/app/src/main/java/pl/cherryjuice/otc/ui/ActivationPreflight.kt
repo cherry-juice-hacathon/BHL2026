@@ -15,28 +15,31 @@ import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 
-/** Feature flags are diagnostic only. Local evidence is not issuer qualification. */
-internal data class ActivationPreflight(
-    val online: Boolean,
-    val secureLock: Boolean,
-    val singleUse: Boolean,
-    val limitedUse: Boolean,
-    val strongBox: Boolean
-) {
-    val hasUsageHint: Boolean get() = singleUse || limitedUse
-
-    fun failure(profile: HardwareProfile): String? = when {
-        !online -> "Połącz się z Internetem"
-        !secureLock -> "Ustaw bezpieczną blokadę ekranu"
-        profile == HardwareProfile.STRONGBOX && !strongBox -> "StrongBox niedostępny"
-        else -> null
+/** Local compatibility probe, not full issuer/model qualification. */
+internal class ActivationPreflight(private val secureLock: Boolean) {
+    /** StrongBox always first. TEE must pass the same checks independently.
+     * No feature flags, user choice, software fallback or cancellation swallowing.
+     */
+    fun selectStrongest(test: (HardwareProfile) -> Unit = ::probe): HardwareProfile? {
+        if (!secureLock) return null
+        for (profile in listOf(HardwareProfile.STRONGBOX, HardwareProfile.TEE)) {
+            try {
+                test(profile)
+                return profile
+            } catch (e: java.util.concurrent.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // A failed profile is never selected; test the other hardware profile.
+            }
+        }
+        return null
     }
 
     /** Disposable key, exact payment-key parameters, no signature and no software fallback.
      * Local check only; actual coin generation still validates issuer-pinned roots and policy.
      */
     fun probe(profile: HardwareProfile) {
-        failure(profile)?.let { throw IllegalArgumentException(it) }
+        check(secureLock) { "Ustaw bezpieczną blokadę ekranu" }
         val alias = "otc-preflight-" + UUID.randomUUID()
         val challenge = ByteArray(32).also { SecureRandom().nextBytes(it) }
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
