@@ -46,7 +46,7 @@ class MainActivity : Activity() {
             getSystemService(ClipboardManager::class.java)
                 .setPrimaryClip(ClipData.newPlainText("OTC debug report", log.text))
         }
-        root.addView(TextView(this).apply { text = "OneTimeCash — hardware diagnostics only"; textSize = 22f })
+        root.addView(TextView(this).apply { text = "UnplugPay — hardware diagnostics only"; textSize = 22f })
         root.addView(sequential)
         root.addView(race)
         root.addView(copy)

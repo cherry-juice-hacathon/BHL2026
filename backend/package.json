@@ -1,8 +1,8 @@
 {
-  "name": "bhl2026-backend",
+  "name": "unplugpay-backend",
   "version": "0.1.0",
   "private": true,
-  "description": "BHL2026 backend API",
+  "description": "UnplugPay backend API",
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",

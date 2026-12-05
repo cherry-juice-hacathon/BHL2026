@@ -1,6 +1,6 @@
-# OneTimeCash — mechanizm płatności P2P offline
+# UnplugPay — mechanizm płatności P2P offline
 
-**Projekt:** BHL2026 / Cherry Juice
+**Projekt:** UnplugPay / Cherry Juice
 **Wersja:** 0.2 — specyfikacja MVP na hackathon (zastępuje 0.1)
 **Status:** niezaudytowany projekt badawczy; wyłącznie pieniądz demonstracyjny (OTC-TEST).
 
@@ -38,7 +38,7 @@
 
 ## 1. Cel i zakres
 
-OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfonami **bez Internetu**, bez dodatkowego sprzętu, globalnego blockchaina i centralnej autoryzacji każdej płatności. Odbiorca może wydać otrzymane środki dalej offline. Kopiowanie aplikacji, bazy lub systemu nie powinno pozwolić na podwójne wydanie.
+UnplugPay (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfonami **bez Internetu**, bez dodatkowego sprzętu, globalnego blockchaina i centralnej autoryzacji każdej płatności. Odbiorca może wydać otrzymane środki dalej offline. Kopiowanie aplikacji, bazy lub systemu nie powinno pozwolić na podwójne wydanie.
 
 **Kluczowa idea:** każde niewydane wyjście transakcji (UTXO) jest związane z nieeksportowalnym, sprzętowym kluczem ECDSA o budżecie **jednego podpisu**. Dane monet są kopiowalne, ale możliwość ich wydania nie — przy spełnieniu założeń sprzętowych.
 
@@ -1585,4 +1585,4 @@ OTC wyróżnia: wykorzystanie dostępnego dla każdej aplikacji mechanizmu klucz
 - [G+D Filia Unplugged](https://www.gi-de.com/en/currency-technology/digital-currency-ecosystem/offline-digital-payment).
 - [Apple — HCE w EOG](https://developer.apple.com/support/hce-transactions-in-apps).
 
-**Wniosek:** OneTimeCash wykorzystuje sprzętowe ograniczenie jednorazowego podpisu jako lokalne źródło prawdy o możliwości wydania, a rozliczenie z wykrywaniem konfliktów, odwołania rozsyłane offline i limity ryzyka jako drugą i trzecią linię obrony. Nie jest gotowym, udowodnionym bezpiecznym systemem finansowym. Negatywny wynik testu sprzętu dla danego modelu oznacza wyłączenie tego modelu, a nie obejście przez programowy limit.
+**Wniosek:** UnplugPay wykorzystuje sprzętowe ograniczenie jednorazowego podpisu jako lokalne źródło prawdy o możliwości wydania, a rozliczenie z wykrywaniem konfliktów, odwołania rozsyłane offline i limity ryzyka jako drugą i trzecią linię obrony. Nie jest gotowym, udowodnionym bezpiecznym systemem finansowym. Negatywny wynik testu sprzętu dla danego modelu oznacza wyłączenie tego modelu, a nie obejście przez programowy limit.
