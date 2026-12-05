@@ -80,7 +80,7 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         for(input in body.inputs) {
             val ticket=wallet.beginSigning(txid,input)
             try {
-                val label=formatAmount(amount)+" OTC-TEST · "+s.peerName
+                val label=formatAmount(amount)+" OTC · "+s.peerName
                 when(val result=signInput(activity,ticket,label)) {
                     is CoinSignResult.Signed -> withContext(NonCancellable){wallet.saveSignature(ticket,result.signature)}
                     is CoinSignResult.Uncertain -> { wallet.signingFailed(ticket);return@withContext PaymentOutcome.Pending(txid) }
@@ -109,7 +109,7 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         for(input in current.remaining) {
             val ticket=wallet.beginSigning(current.txId,input)
             try {
-                when(val result=signInput(activity,ticket,formatAmount(current.amount)+" OTC-TEST · "+current.peerName)) {
+                when(val result=signInput(activity,ticket,formatAmount(current.amount)+" OTC · "+current.peerName)) {
                     is CoinSignResult.Signed->withContext(NonCancellable){wallet.saveSignature(ticket,result.signature)}
                     is CoinSignResult.Uncertain->{wallet.signingFailed(ticket);return@withContext PaymentOutcome.Pending(current.txId)}
                     CoinSignResult.Lost->{wallet.signingFailed(ticket,true);wallet.abandonLost(current.txId);return@withContext PaymentOutcome.Pending(current.txId)}
