@@ -603,11 +603,6 @@ class WalletActivity:Activity() {
         minimumHeight=dp(48);setOnCheckedChangeListener { _,v->changed(v) }
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
     }
-    private suspend fun requireActivation(profile:HardwareProfile) {
-        require(online()){"Połącz się z Internetem"}
-        require(secure()){"Ustaw bezpieczną blokadę ekranu"}
-        withContext(Dispatchers.IO){ActivationPreflight(true).probe(profile)}
-    }
     private suspend fun strongestProfile():HardwareProfile? {
         val preflight=ActivationPreflight(secure())
         return withContext(Dispatchers.IO){preflight.selectStrongest()}
@@ -624,7 +619,8 @@ class WalletActivity:Activity() {
             check("Internet dostępny",online(),card)
             button("Zarejestruj / wznów rejestrację") {
                 launchAction("Rejestrowanie…") {
-                    requireActivation(c.profile)
+                    require(online()){"Połącz się z Internetem"}
+                    require(secure()){"Ustaw bezpieczną blokadę ekranu"}
                     runtime=setup.register();justRegistered=true;"Portfel zarejestrowany"
                 }
             }
@@ -683,6 +679,7 @@ class WalletActivity:Activity() {
                     hardwareCheck?.cancel()
                     hardwareCheck=scope.launch {
                         val chosen=strongestProfile()
+                        ensureActive()
                         if(step!=Step.HARDWARE)return@launch
                         profileChoice=chosen
                         spinner.visibility=View.GONE
@@ -733,7 +730,7 @@ class WalletActivity:Activity() {
                         require(online()){"Połącz się z Internetem"}
                         require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
                         status.text="Sprawdzanie zgodności telefonu…"
-                        val profile=strongestProfile()?:error("Telefon niezgodny")
+                        val profile=profileChoice?:strongestProfile()?:error("Telefon niezgodny")
                         profileChoice=profile
                         val net=draftNetwork.trim();require(net.matches(Regex("[0-9a-fA-F]{64}"))){"Niepoprawny network_id"}
                         val patch=draftPatch.trim();require(patch.matches(Regex("[0-9]{6}"))&&patch.takeLast(2).toInt() in 1..12){"Podaj poprawki w formacie RRRRMM"}
