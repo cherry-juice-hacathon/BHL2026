@@ -47,7 +47,7 @@ Backend baseline: NestJS and `GET /health`; issuer, settlement server and dashbo
 
 ## Verification and blockers
 
-- Android build, JVM and SQLite instrumentation test execution not confirmed for this PR; CI workflow added for compile/JVM tests. First run 47565543188 failed before compilation because sdkmanager was absent; SDK setup action added for retry. Run `gradle :app:testDebugUnitTest :app:assembleDebug` and `gradle :app:connectedDebugAndroidTest` with JDK 17, SDK 35 and Gradle 8.9.
+- Android build, JVM and SQLite instrumentation test execution not confirmed for this PR; CI workflow added for compile/JVM tests. First run 47565543188 failed before compilation because sdkmanager was absent; Second run 47565611045 failed in setup-android while installing legacy tools; pinned Ubuntu 24.04 and use preinstalled SDK path directly. Run `gradle :app:testDebugUnitTest :app:assembleDebug` and `gradle :app:connectedDebugAndroidTest` with JDK 17, SDK 35 and Gradle 8.9.
 - No model has completed full hardware qualification according to §6.2. Test authentication, single-use, concurrent signing, restart, keyblob rollback and offline provisioning on actual devices.
 - Agree WalletCert signing domain/body, issuer ID, challenge role/slot and hardware profile wire encoding with backend. Cross-platform CBOR/ECDSA vectors remain open.
 - No complete offline payment flow or settlement demonstration is verified yet. Keep the demo experimental and OTC-TEST only.
