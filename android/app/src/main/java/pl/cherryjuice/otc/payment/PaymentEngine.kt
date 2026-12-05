@@ -40,7 +40,12 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
     }
 
     suspend fun pay(activity:Activity,transport:TransportSession,
-                    confirm:suspend (ULong,String)->Boolean):PaymentOutcome=withContext(Dispatchers.IO) {
+                    confirm:suspend (ULong,String)->Boolean):PaymentOutcome=
+        payWithDetails(activity,transport) { amount,name,_ -> confirm(amount,name) }
+
+    /** Display the exact change from the already selected inputs, without recomputing wallet state. */
+    suspend fun payWithDetails(activity:Activity,transport:TransportSession,
+                    confirm:suspend (ULong,String,ULong)->Boolean):PaymentOutcome=withContext(Dispatchers.IO) {
         val s=AuthenticatedSession.open(transport,runtime,true,profile.securityLevel,::sign)
         ensureActiveWallets(s)
         s.send(Message.START)
@@ -68,7 +73,7 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         runtime.verifier.prepare(bundle,bodyBytes,expected,runtime.trust.current().snapshot)
         val bound=Frames.finalBound(bundle,body,expected)
         require(bound<=s.policy.maxBundleBytes)
-        if(!confirm(amount,s.peerName)) return@withContext PaymentOutcome.Cancelled
+        if(!confirm(amount,s.peerName,selection.change)) return@withContext PaymentOutcome.Cancelled
         s.send(Message.PREPARE,bytes(bundle),bytes(bodyBytes))
         val ready=s.expect(Message.READY).single().bytesValue().copy()
         val txid=wallet.prepareOutgoing(bundle,bodyBytes,ready,expected,change?.alias,bound)
