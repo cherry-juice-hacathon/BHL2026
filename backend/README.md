@@ -26,3 +26,8 @@ Bearer token required for GET /v1/admin/summary, wallets, coins, conflicts, even
 Physical Android X.509 fixtures and PKIX parity audit; Android integration; explicit migration for immutable historical qualification configuration (silent changes rejected at startup); signed dispute response extension (current result remains immutable with newer trust); server-side evidence references, larger/incremental report support beyond 1 MiB, trust-list growth beyond 64 KiB (currently transaction fails closed, needs explicit strategy), rate limits, authenticated upload initiation, global issuance budget, backups and external outbox delivery; full dashboard UI. Verify build/CI before merge.
 
 Initial CI: build and 5 tests passed (run 47568896693). Expanded tests cover HTTP binary response, offline TX conflict, refresh and late conflict; run CI on the latest commit.
+
+## Docker
+Build from repository root: `docker build -f backend/Dockerfile -t unplugpay-backend .` (includes backend tests and shared vectors).
+CI builds on pull requests; successful main builds publish to `ghcr.io/cherry-juice-hacathon/bhl2026-backend:latest` and a commit SHA tag. Version tags v* publish corresponding tags. Package visibility follows GHCR settings.
+Run with `docker run --rm -p 3000:3000 --env-file /path/to/backend.env -v unplugpay-data:/data -v /path/to/credentials:/run/credentials:ro ghcr.io/cherry-juice-hacathon/bhl2026-backend:latest`. Configure issuer and root file paths inside /run/credentials; ensure UID 1000 can read credentials and write the data volume. Never bake secrets into the image. PORT defaults to 3000.
