@@ -27,10 +27,19 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
     fun validateHistory(bundleBytes: ByteArray, trust: ProofTrust): VerifiedGraph =
         verify(bundleBytes,trust,null,null,null,null)
 
+    /** Local history for online refresh: independently bounded, not the current P2P size cap. */
+    fun validateStoredHistory(bundleBytes:ByteArray,trust:ProofTrust):VerifiedGraph =
+        verify(bundleBytes,trust,null,null,null,null,true)
+
     /** PREPARE: paidBody is canonical TxBody, no paid witnesses. */
     fun prepare(bundleBytes: ByteArray, paidBody: ByteArray, expected: ExpectedPayment,
                 trust: ProofTrust): VerifiedGraph =
         verify(bundleBytes,trust,paidBody,expected,GraphMode.PREPARE,null)
+
+    /** Existing immutable, receiver-authorized intent; no paid witnesses yet. */
+    fun verifyPreparedIntent(bundleBytes:ByteArray,paidBody:ByteArray,readyReceipt:ByteArray,
+                             expected:ExpectedPayment,trust:ProofTrust):VerifiedGraph =
+        verify(bundleBytes,trust,paidBody,expected,GraphMode.PREPARE,readyReceipt)
 
     /** FINAL: canonical Transaction and signed local READY receipt required, even on resume. */
     fun finalizePayment(bundleBytes: ByteArray, paidTransaction: ByteArray, readyReceipt: ByteArray,
@@ -45,11 +54,13 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
     }
 
     private fun verify(bundleBytes: ByteArray, trust: ProofTrust, paidBytes: ByteArray?,
-                       expected: ExpectedPayment?, mode: GraphMode?, receiptBytes: ByteArray?): VerifiedGraph {
+                       expected: ExpectedPayment?, mode: GraphMode?, receiptBytes: ByteArray?, stored:Boolean=false): VerifiedGraph {
         val current=signedPolicy(trust.currentSignedPolicy,trust.issuerSpki)
-        val limits=CborLimits(maxBytes=current.maxBundleBytes)
+        require(!stored || mode==null)
+        val maxBytes=if(stored) 1024*1024 else current.maxBundleBytes
+        val limits=CborLimits(maxBytes=maxBytes)
         val wireSize=bundleBytes.size.toLong()+(paidBytes?.size?:0)+(receiptBytes?.size?:0)
-        require(wireSize<=current.maxBundleBytes)
+        require(wireSize<=maxBytes)
         val bundle=ProtocolSchema.decode(Type.PROOF_BUNDLE,bundleBytes,structural,limits)
         fun table(i: Int)=bundle[i].dict().values.mapKeys { (k,_) -> k.bytesValue() }
         val mints=table(0); val transactions=table(1); val offers=table(2)
@@ -115,8 +126,8 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
             require(nodes.put(id,node)==null) { "Paid transaction must be separate from ancestors" }
             node
         } else null
-        require(nodes.isNotEmpty() && nodes.size<=current.maxNodes)
-        if(mode==GraphMode.PREPARE) require(paid!!.policyHash==current.hash)
+        require(nodes.isNotEmpty() && nodes.size<=if(stored) 4096 else current.maxNodes)
+        if(mode==GraphMode.PREPARE && receiptBytes==null) require(paid!!.policyHash==current.hash)
 
         // Index deterministic output IDs before processing. Reject duplicate coin IDs and
         // repeated coin keys even across unrelated branches of the submitted graph.
@@ -207,8 +218,8 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
                         val sid=ProtocolIds.sessionId(context[0].bytesValue(),context[1].bytesValue(),
                             context[2].textValue(),context[3].textValue(),context[4].textValue())
                         require(ob[2].bytesValue()==sid)
-                        require((tx.outputs.size==2)==(e.changeChallenge!=null))
-                        if(mode==GraphMode.FINAL) {
+                        if(tx.outputs.size==2) require(e.changeChallenge!=null)
+                        if(mode==GraphMode.FINAL || receiptBytes!=null) {
                             val receipt=ProtocolSchema.decode(Type.READY_RECEIPT,requireNotNull(receiptBytes),structural,limits)
                             val rb=receipt[0].dict()
                             require(rb[1].bytesValue()==trust.networkId && rb[2]==context &&
@@ -220,7 +231,7 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
                     }
                     val age=when {
                         !n.paid -> ProofAge.HISTORICAL
-                        mode==GraphMode.PREPARE -> ProofAge.NEW_KEY
+                        mode==GraphMode.PREPARE && receiptBytes==null -> ProofAge.NEW_KEY
                         else -> ProofAge.READY_VALIDATED
                     }
                     tx.outputs.forEachIndexed { index,o ->

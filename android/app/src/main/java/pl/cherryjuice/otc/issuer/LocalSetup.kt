@@ -1,0 +1,88 @@
+package pl.cherryjuice.otc.issuer
+
+import android.content.Context
+import android.util.Base64
+import pl.cherryjuice.otc.attestation.HardwareProfile
+import pl.cherryjuice.otc.crypto.WalletKeyStore
+import pl.cherryjuice.otc.proof.*
+import pl.cherryjuice.otc.protocol.*
+import pl.cherryjuice.otc.wallet.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** One explicit demo wallet. Configuration is not inferred from a peer or HTTP response. */
+data class SetupConfig(val url:String,val networkId:Bytes,val issuerSpki:Bytes,val pseudonym:String,
+                       val profile:HardwareProfile,val minOsPatch:Int,val experimental:Boolean) {
+    init { require(pseudonym.isNotBlank() && pseudonym.toByteArray().size<=128);IssuerHttpClient(url) }
+    fun issuerConfig()=IssuerConfig(networkId,issuerSpki,minOsPatch,emptySet(),experimental)
+}
+
+class LocalSetup(context:Context) {
+    private val app=context.applicationContext
+    private val prefs=app.getSharedPreferences("otc-setup-v1",Context.MODE_PRIVATE)
+    private val keys=WalletKeyStore(app)
+    private fun enc(bytes:ByteArray)=Base64.encodeToString(bytes,Base64.NO_WRAP)
+    private fun dec(s:String)=Base64.decode(s,Base64.DEFAULT)
+    fun config():SetupConfig? {
+        val url=prefs.getString("url",null)?:return null
+        return SetupConfig(url,Bytes.of(dec(requireNotNull(prefs.getString("network",null)))),
+            Bytes.of(dec(requireNotNull(prefs.getString("issuer",null)))),requireNotNull(prefs.getString("name",null)),
+            HardwareProfile.valueOf(requireNotNull(prefs.getString("profile",null))),prefs.getInt("patch",0),
+            prefs.getBoolean("experimental",false))
+    }
+    fun configure(c:SetupConfig) {
+        c.issuerConfig()
+        val old=config()
+        require(old==null || old==c) { "Changing an existing wallet configuration is not supported" }
+        if(old!=null)return
+        check(prefs.edit().putString("url",c.url).putString("network",enc(c.networkId.copy()))
+            .putString("issuer",enc(c.issuerSpki.copy())).putString("name",c.pseudonym)
+            .putString("profile",c.profile.name).putInt("patch",c.minOsPatch)
+            .putBoolean("experimental",c.experimental).commit())
+    }
+    fun open():WalletRuntime? {
+        val c=config()?:return null
+        val alias=prefs.getString("alias",null)?:return null
+        val cert=prefs.getString("cert",null)?:return null
+        val initial=prefs.getString("initial_trust",null)?:return null
+        val runtime=WalletRuntime(app,c.issuerConfig(),WalletIdentity(alias,decode(dec(cert))))
+        try {
+            // Recover only an incomplete bootstrap. Never replace a newer persisted trust package.
+            if(!runtime.trust.initialized()) runtime.trust.accept(dec(initial))
+            return runtime
+        } catch(e:Exception) { runtime.close();throw e }
+    }
+    /** Provisional endpoint contract: exact fields are documented in android/issuer-contract.md. */
+    suspend fun register():WalletRuntime=withContext(Dispatchers.IO) {
+        open()?.let { return@withContext it }
+        val c=requireNotNull(config());val client=IssuerHttpClient(c.url)
+        val alias=prefs.getString("alias",null)?:keys.generate().alias.also {
+            check(prefs.edit().putString("alias",it).commit())
+        }
+        val spki=Bytes.of(keys.publicKey(alias))
+        val response=decode(client.registrationChallenge(record(b(c.networkId),b(spki),Cbor.Text(c.pseudonym))))
+        require(response.values.keys==setOf(uint(0)))
+        val challenge=response[0].bytesValue();require(challenge.size==32)
+        val sig=keys.sign(alias,ProtocolIds.registrationMessage(challenge,spki))
+        val registered=decode(client.register(record(b(c.networkId),b(spki),Cbor.Text(c.pseudonym),b(challenge),bytes(sig))))
+        require(registered.values.keys==setOf(uint(0),uint(1)))
+        val cert=registered[0].dict(); val trust=registered[1].bytesValue().copy()
+        require(WalletCertificates.verify(cert,c.networkId,c.issuerSpki)==ProtocolIds.walletId(spki))
+        require(cert[2].bytesValue()==spki && cert[4].textValue()==c.pseudonym)
+        TrustVerifier(c.issuerConfig()).verify(trust)
+        check(prefs.edit().putString("cert",enc(encode(cert))).putString("initial_trust",enc(trust)).commit())
+        requireNotNull(open())
+    }
+
+    internal fun pendingMint():Pair<String,ByteArray>? {
+        val request=prefs.getString("mint_request",null)?:return null
+        return requireNotNull(prefs.getString("mint_alias",null)) to dec(request)
+    }
+    internal fun persistMint(alias:String,request:ByteArray) {
+        require(pendingMint()==null)
+        check(prefs.edit().putString("mint_alias",alias).putString("mint_request",enc(request)).commit())
+    }
+    internal fun clearMint() {
+        check(prefs.edit().remove("mint_alias").remove("mint_request").commit())
+    }
+}

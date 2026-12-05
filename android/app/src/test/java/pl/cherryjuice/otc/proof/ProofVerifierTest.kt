@@ -160,6 +160,14 @@ class ProofVerifierTest {
         assertTrue(verifier.checkCurrentAcceptance(final,trust(version=2uL),state(),final.bundleBytes+16) is AcceptanceResult.Rejected)
     }
 
+    @Test fun storedReadyAllowsUnsignedContinuationButNotWithdrawnModel() {
+        val f=fixture();val payload=bundle()
+        val g=verifier.verifyPreparedIntent(payload,encode(f.body.toCbor()),receipt(f),f.expected,trust())
+        assertEquals(GraphMode.PREPARE,g.mode)
+        assertTrue(g.signedSpends.isEmpty())
+        rejects { verifier.verifyPreparedIntent(payload,encode(f.body.toCbor()),receipt(f),f.expected,trust(newKeys=false)) }
+    }
+
     @Test fun rejectsInflationMissingInputAndWrongChallenge() {
         val f=fixture(); val tx=f.body
         val inflated=TxBody(network,tx.offerId,tx.nonce,policyId,tx.inputs,

@@ -43,3 +43,6 @@ object CoinSelector {
         return CoinSelection(selected.sortedBy { it.coin.coinId },total,total-amount)
     }
 }
+
+/** Only unsigned inputs of an existing intent are listed. */
+data class SigningPlan(val txId:Bytes,val amount:ULong,val peerName:String,val remaining:List<Bytes>)
