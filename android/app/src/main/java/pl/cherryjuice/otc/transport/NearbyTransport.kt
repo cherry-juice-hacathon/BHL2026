@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * These are bound into SESSION_AUTH, never treated as identity credentials.
  * Only call from the payment screen and close on stop. No service/background discovery.
  */
-class NearbyTransport(context:Context, private val maxBytes:Int=256*1024):PaymentTransport {
+class NearbyTransport(context:Context, private val maxBytes:Int=1024*1024):PaymentTransport {
     companion object {
         const val SERVICE="pl.cherryjuice.otc.transport.v1"
         const val CONTROL_BYTES=16*1024

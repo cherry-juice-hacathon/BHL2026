@@ -207,7 +207,7 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
                         val sid=ProtocolIds.sessionId(context[0].bytesValue(),context[1].bytesValue(),
                             context[2].textValue(),context[3].textValue(),context[4].textValue())
                         require(ob[2].bytesValue()==sid)
-                        require((tx.outputs.size==2)==(e.changeChallenge!=null))
+                        if(tx.outputs.size==2) require(e.changeChallenge!=null)
                         if(mode==GraphMode.FINAL) {
                             val receipt=ProtocolSchema.decode(Type.READY_RECEIPT,requireNotNull(receiptBytes),structural,limits)
                             val rb=receipt[0].dict()

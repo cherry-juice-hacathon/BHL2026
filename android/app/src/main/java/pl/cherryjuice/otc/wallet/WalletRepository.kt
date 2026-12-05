@@ -240,6 +240,38 @@ class WalletRepository internal constructor(
         ReceiveResult.Accepted(AcceptedPayment(id,coin.coinId,originalSession,peer),false)
     }
 
+    /** Full authenticated replay; original offer/alias must still exist.
+     * Reconstruct a missing prepared record only after validating the signed READY and graph.
+     */
+    fun acceptReplay(bundle:ByteArray,signed:ByteArray,ready:ByteArray,peer:Bytes,originalSession:Bytes,
+                     fullEnvelopeBytes:Int):ReceiveResult=db.write { d ->
+        val transaction=tx(signed);val id=ProtocolIds.txId(transaction.body,structuralLimits)
+        val o=offer(d,transaction.body.offerId)
+        require(o.expected.peerWalletId==peer && sessionId(o.expected)==originalSession)
+        val old=acceptedForResume(id,ProtocolIds.coinId(id,0uL),peer,originalSession)
+        if(old!=null) return@write ReceiveResult.Accepted(old,true)
+        val existing=d.one("SELECT bundle,ready FROM prepared WHERE tx_id=?",id.hex()) {
+            it.getBlob(0) to it.getBlob(1)
+        }
+        if(existing!=null) {
+            require(existing.first.contentEquals(bundle) && existing.second.contentEquals(ready))
+        } else {
+            val t=trust();policy(t)
+            val graph=try { verifier.finalizePayment(bundle,signed,ready,o.expected,t) }
+                catch(c:GraphConflict) { conflicts(d,c.conflicts);return@write ReceiveResult.Conflict(c.conflicts.size) }
+            when(val result=acceptance(d,graph,t,o,fullEnvelopeBytes)) {
+                is AcceptanceResult.Rejected -> return@write ReceiveResult.Rejected(result.reason)
+                is AcceptanceResult.Conflict -> { conflicts(d,result.evidence);return@write ReceiveResult.Conflict(result.evidence.size) }
+                AcceptanceResult.Allowed -> Unit
+            }
+            d.insertRow("prepared","tx_id" to id.hex(),"offer_id" to transaction.body.offerId.hex(),
+                "body" to encode(transaction.body.toCbor(structuralLimits)),"bundle" to bundle,"ready" to ready,
+                "amount" to graph.receiverCoin!!.output.amount.toString(),"expires" to 0L,"state" to "EXPIRED")
+            d.update("offers",values("bound_tx" to id.hex()),"id=?",arrayOf(transaction.body.offerId.hex()))
+        }
+        acceptIncoming(signed,peer,originalSession,fullEnvelopeBytes)
+    }
+
     /** Short authenticated RESUME can recover an existing ACK without revalidating the old graph. */
     fun acceptedForResume(txId:Bytes,coinId:Bytes,peer:Bytes,originalSession:Bytes):AcceptedPayment?=db.write { d ->
         val rec=d.one("SELECT coin_id,session_id,peer FROM inbox WHERE tx_id=?",txId.hex()) {
