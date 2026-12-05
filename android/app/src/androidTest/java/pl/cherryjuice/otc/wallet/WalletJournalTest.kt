@@ -56,6 +56,49 @@ class WalletJournalTest {
             }
         } finally { context.deleteDatabase(name) }
     }
+    @Test fun historyMigrationRetainsLegacyRecordsWithoutInventingDates() {
+        val name="history-"+UUID.randomUUID()+".db"
+        try {
+            WalletDatabase(context,name).use { db ->
+                seed(db,"PREPARED")
+                db.write { d ->
+                    assertNotNull(d.one("SELECT created_at FROM payment_history_time WHERE tx_id=? AND direction='OUT'",id(3).hex()){it.getLong(0)})
+                    d.execSQL("DROP TRIGGER payment_history_out")
+                    d.execSQL("DROP TRIGGER payment_history_in")
+                    d.execSQL("DROP TRIGGER payment_history_online")
+                    d.execSQL("DROP TABLE payment_history_time")
+                }
+                db.writableDatabase.version=4
+            }
+            WalletDatabase(context,name).use { db ->
+                db.write { d ->
+                    assertEquals("PREPARED",d.one("SELECT state FROM transfers WHERE id=?",id(3).hex()){it.getString(0)})
+                    assertNull(d.one("SELECT created_at FROM payment_history_time WHERE tx_id=?",id(3).hex()){it.getLong(0)})
+                    d.insertRow("transfers","id" to id(10).hex(),"body" to byteArrayOf(1),"bundle" to byteArrayOf(1),
+                        "ready" to byteArrayOf(1),"expected" to byteArrayOf(1),"peer" to id(8).hex(),"state" to "PREPARED")
+                    assertTrue(requireNotNull(d.one("SELECT created_at FROM payment_history_time WHERE tx_id=?",id(10).hex()){it.getLong(0)})>0)
+                }
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+    @Test fun incomingRecoveryOnlyListsKnownTransfer() {
+        val name="receive-"+UUID.randomUUID()+".db"
+        try {
+            val db=WalletDatabase(context,name)
+            repo(db).use { wallet ->
+                assertTrue(wallet.incomingRecoveries().isEmpty())
+                db.write { d ->
+                    d.insertRow("offers","id" to id(11).hex(),"expected" to byteArrayOf(1),"alias" to "test-offer")
+                    d.insertRow("prepared","tx_id" to id(12).hex(),"offer_id" to id(11).hex(),"body" to byteArrayOf(1),
+                        "bundle" to byteArrayOf(1),"ready" to byteArrayOf(1),"amount" to "500","expires" to 0L,"state" to "EXPIRED")
+                }
+                val record=wallet.incomingRecoveries().single()
+                assertEquals(id(12),record.txId)
+                assertEquals(500uL,record.amount)
+                assertFalse(record.accepted)
+            }
+        } finally { context.deleteDatabase(name) }
+    }
     @Test fun failedTransactionRollsBackAllRows() {
         val name="journal-"+UUID.randomUUID()+".db"
         try {
