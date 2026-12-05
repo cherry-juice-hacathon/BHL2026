@@ -2,18 +2,21 @@ import {createPrivateKey,createPublicKey,KeyObject,X509Certificate} from 'node:c
 import {readFileSync} from 'node:fs';
 import {AttestationConfig,ModelRule} from './attestation';
 import {Cbor,check,rec} from '../protocol/cbor';
-import {pub} from '../protocol/crypto';
+import {id,pub} from '../protocol/crypto';
 export interface Config {network:Buffer;key:KeyObject;spki:Buffer;database:string;attestation:AttestationConfig;policy:Cbor;adminToken:string;issueBudget:bigint;}
 export function loadConfig(env=process.env):Config{
  const required=(k:string)=>{const v=env[k];check(v,'Missing '+k);return v;};
  const h=required('OTC_NETWORK_ID');check(/^[0-9a-f]{64}$/i.test(h));const network=Buffer.from(h,'hex');
  const key=createPrivateKey(readFileSync(required('OTC_ISSUER_KEY_FILE')));const spki=createPublicKey(key).export({format:'der',type:'spki'}) as Buffer;pub(spki);
+ const mode=env.OTC_MODE??'TEST';check(mode==='TEST'||mode==='MOCK');
+ const mockId=id('OTC/MOCK-NETWORK/v1',spki);
+ check(mode==='MOCK'?network.equals(mockId):!network.equals(mockId),'Invalid MOCK network separation');
  const roots=(JSON.parse(required('OTC_ROOT_FILES')) as string[]).map(p=>new X509Certificate(readFileSync(p)).raw);check(roots.length>0);
  const models=JSON.parse(required('OTC_MODELS')) as ModelRule[];check(Array.isArray(models)&&models.length>0&&models.every(m=>typeof m.brand==='string'&&typeof m.model==='string'&&[1,2].includes(m.profile)&&typeof m.newKeys==='boolean'&&typeof m.qualified==='boolean'));
  check(new Set(models.map(m=>JSON.stringify([m.brand,m.model,m.profile]))).size===models.length);
  const minPatch=Number(required('OTC_MIN_OS_PATCH'));check(Number.isInteger(minPatch)&&minPatch>0);
  const adminToken=required('OTC_ADMIN_TOKEN');check(adminToken.length>=32);
  const issueBudget=BigInt(env.OTC_ISSUE_BUDGET??'50000');check(issueBudget>0n&&issueBudget<=50000n);
- return {network,key,spki,database:required('OTC_DB'),attestation:{roots,models,minPatch,allowExperimental:env.OTC_ALLOW_EXPERIMENTAL==='1',skewSeconds:86400,mock:false},
+ return {network,key,spki,database:required('OTC_DB'),attestation:{roots,models,minPatch,allowExperimental:env.OTC_ALLOW_EXPERIMENTAL==='1',skewSeconds:86400,mock:mode==='MOCK'},
  policy:rec(1n,20000n,8n,50000n,262144n,128n,8n,604800n,65536n,86400n),adminToken,issueBudget};
 }

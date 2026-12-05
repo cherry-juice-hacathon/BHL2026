@@ -84,6 +84,11 @@ export class Settlement{
    for(const parent of n.inputs){for(const c of n.outputs)this.db.run('INSERT OR IGNORE INTO links VALUES(?,?)',parent,c.id);
     changed=this.markSpend(parent,n.id,'TX',encode(n.value))||changed;}
   }
+  // Repeated output keys are not silently accepted as independent spendable coins.
+  const duplicateKeys=this.db.all('SELECT key_id FROM coins GROUP BY key_id HAVING COUNT(*)>1');
+  for(const key of duplicateKeys)for(const coin of this.db.all('SELECT id FROM coins WHERE key_id=?',key.key_id)){
+   const q=this.db.run('INSERT OR IGNORE INTO quarantine VALUES(?,?)',coin.id,'reused output key');changed=Number(q.changes)>0||changed;
+  }
   const candidates:Candidate[]=[];
   for(const kind of ['REDEEM','REFRESH'] as const)for(const req of arr(at(body,kind==='REDEEM'?4:5))){const c=this.request(req,kind,wallet);if(c)candidates.push(c);}
   const unique=new Map<string,Candidate>();

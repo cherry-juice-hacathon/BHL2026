@@ -21,7 +21,7 @@ export class Issuer{
  const version=(this.db.get('SELECT MAX(version) AS v FROM trust').v??0)+1;
  const sorted=(a:Cbor[])=>a.sort((x,y)=>Buffer.compare(encode(x),encode(y)));
  const grouped=new Map<string,{brand:string;model:string;profiles:bigint[];newKeys:boolean}>();
- for(const m of this.cfg.attestation.models){if(!m.qualified&&!this.cfg.attestation.allowExperimental)continue;const k=JSON.stringify([m.brand,m.model,m.newKeys]);const g=grouped.get(k)??{brand:m.brand,model:m.model,profiles:[],newKeys:m.newKeys};g.profiles.push(BigInt(m.profile));grouped.set(k,g);}
+ for(const m of this.cfg.attestation.models){if(!m.qualified&&!this.cfg.attestation.allowExperimental)continue;const newKeys=m.newKeys&&!this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile);const k=JSON.stringify([m.brand,m.model,newKeys]);const g=grouped.get(k)??{brand:m.brand,model:m.model,profiles:[],newKeys};g.profiles.push(BigInt(m.profile));grouped.set(k,g);}
  const rules=sorted([...grouped.values()].map(m=>rec(m.brand,m.model,sorted(m.profiles),m.newKeys?1n:0n)));
  const body=rec(BigInt(version),this.network,BigInt(now()),[this.cfg.spki],sorted(this.cfg.attestation.roots),this.policy(),rules,
  sorted(this.db.all('SELECT serial FROM revoked_serials').map(x=>Buffer.from(x.serial,'hex'))),
@@ -49,7 +49,7 @@ export class Issuer{
  check(bin(at(b,1)).equals(this.network)&&bin(at(b,2),1,512).equals(spki)&&hex(at(b,3))===pid&&hex(at(b,4))===wid&&eq(at(b,5),at(proof,2)));
  verify(bin(at(cert,2),1,512),domain('OTC/BIND/v1',b),bin(at(binding,1),8,72));
  const h=attest(proof,dict(at(bundle,4)),challenge??bin(at(proof,2)),this.cfg.attestation,fresh);
- if(fresh){check(arr(at(proof,1)).length<=Number(uint(at(this.cfg.policy,6))));check(this.permitted(h));}return h;
+ if(fresh){check(arr(at(proof,1)).length<=Number(uint(at(this.cfg.policy,6))));check(this.permitted(h)&&!this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile));}return h;
  }
  permitted(h:Hardware){return !this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile)&&!h.serials.some(s=>this.db.get('SELECT 1 FROM revoked_serials WHERE serial=?',s));}
  storeCoin(origin:Buffer,index:number,out:Cbor,h:Hardware){const cid=coinId(origin,index).toString('hex'),raw=encode(out),key=sha(bin(at(out,1),1,512)).toString('hex');const old=this.db.get('SELECT * FROM coins WHERE id=?',cid);

@@ -30,9 +30,9 @@ The tracker describes code present in this revision, including the current PR. *
 | B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Execute tests and Android interoperability |
 | B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Hardware fixtures, deployment, tests, interoperability |
 | B3. Settlement | Partial | Historical graph verification, durable bounded chunk upload, atomic spend/conflict registration, descendant quarantine, redeem/refresh and signed results | Run tests, dispute status in response, independent evidence fixtures, historical qualification archive |
-| B4. Dashboard API and demo | Not started | — | Admin API, audit view, isolated MOCK, CI |
+| B4. Dashboard API and demo | Partial | Bearer admin audit/revocation endpoints, durable events, separated MOCK fixture and conflict tests, backend CI | Web dashboard, Android MOCK flow, deployment and verification |
 
-**Next backend stage:** B4 — administration, isolated MOCK and CI.
+**Next backend stage:** build and test full stack; fix any CI failures and run Android interoperability/device demo.
 
 ## Specification tasks (all project components)
 
@@ -51,15 +51,15 @@ The tracker describes code present in this revision, including the current PR. *
 | Z11 | P1 | Settlement/conflict detection | Partial | Local conflict records; issuer graph validation, durable reports, spend/conflict ledger and descendant quarantine | Tests, dispute response and historical evidence qualification archive |
 | Z12 | P1 | Trust package/TRUST_SYNC | Partial | Wire schemas, signed issuer trust/policy publication | Android interoperability, propagation and administrative revocation |
 | Z13 | P1 | Redeem and refresh | Partial | Wire schemas and identifiers, issuer idempotent redeem/REFRESH ledger and signed results | Android interoperability, test execution and dispute handling |
-| Z14 | P1 | Issuer dashboard | Not started | — | Issuer audit view and conflict workflow |
-| Z15 | P1 | Separate MOCK network | Not started | — | Isolated test network with demonstrable conflicting spends; synthetic test keys do not count |
+| Z14 | P1 | Issuer dashboard | Partial | Admin summary, wallet/coin/conflict/event APIs and revocation | Web interface, audit UX and verification |
+| Z15 | P1 | Separate MOCK network | Partial | Derived distinct MOCK network, separate issuer/database/root fixtures and signed conflict test | Distributed Android MOCK demo and test execution |
 | Z16 | P1 | Wallet interface | Not started | Diagnostic UI only | User-facing payment screens |
 
-Backend: NestJS, health, protocol and crypto foundation; issuer registration, issuance and settlement code present; admin/dashboard and verification pending. P2 items remain in §21.1; track them here when work begins.
+Backend: NestJS, health, protocol and crypto foundation; issuer registration, issuance and settlement code present; admin API and isolated backend MOCK test source added; web dashboard and verification pending. P2 items remain in §21.1; track them here when work begins.
 
 ## Verification and blockers
 
-- Android build, JVM and SQLite instrumentation test execution not confirmed for this PR. Run `gradle :app:testDebugUnitTest :app:assembleDebug` and `gradle :app:connectedDebugAndroidTest` with JDK 17, SDK 35 and Gradle 8.9.
+- Backend CI configured for Node 22, build and Jest; no results confirmed yet. Android build, JVM and SQLite instrumentation test execution not confirmed for this PR. Run `gradle :app:testDebugUnitTest :app:assembleDebug` and `gradle :app:connectedDebugAndroidTest` with JDK 17, SDK 35 and Gradle 8.9.
 - No model has completed full hardware qualification according to §6.2. Test authentication, single-use, concurrent signing, restart, keyblob rollback and offline provisioning on actual devices.
 - Agree WalletCert signing domain/body, issuer ID, challenge role/slot and hardware profile wire encoding with backend. Cross-platform CBOR/ECDSA vectors remain open.
 - No complete offline payment flow or settlement demonstration is verified yet. Keep the demo experimental and OTC-TEST only.

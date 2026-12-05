@@ -1,50 +1,25 @@
-# BHL2026 Backend
-Minimal NestJS backend exposing a health-check endpoint.
+# OTC-TEST issuer (NestJS / Node.js 22.13+)
 
-## Demo
-Not available yet.
+Experimental demo only; no real funds. Node's built-in SQLite uses WAL, synchronous FULL and BEGIN IMMEDIATE for all ledger mutations. Use one DB per network on a local persistent volume. Provision the private issuer P-256 PEM and pinned Android attestation roots separately; never commit them. Expose behind HTTPS reverse proxy with request rate limits and admin access restrictions.
 
-## Features
-Added:
-- [x] NestJS TypeScript backend
-- [x] `GET /health` health-check endpoint
+## Configuration
+- OTC_NETWORK_ID: 32-byte hex network identifier.
+- OTC_ISSUER_KEY_FILE: private P-256 PEM path, protected file permissions.
+- OTC_ROOT_FILES: JSON array of pinned root certificate file paths.
+- OTC_MODELS: JSON array of {brand,model,profile:1|2,newKeys:boolean,qualified:boolean}. Retain historical roots/model profiles; withdraw via admin API rather than deleting archive.
+- OTC_MIN_OS_PATCH: numeric floor.
+- OTC_ALLOW_EXPERIMENTAL=1 only for explicitly experimental devices; default false.
+- OTC_DB: path to SQLite DB; OTC_ADMIN_TOKEN: secret of at least 32 characters.
+- OTC_ISSUE_BUDGET: cumulative test issuance cap per wallet, default 50000 minor units. No real banking integration. Multiple wallets are not a global budget.
+- OTC_MODE: TEST (default) or MOCK. MOCK must use network_id = H(C(["OTC/MOCK-NETWORK/v1", issuer_spki])), separate issuer key, root, database and separate client pin. TEST rejects its own derived MOCK identifier; deployment must never share issuer keys across modes.
 
-Planned:
-- [ ] Application domain endpoints
+`npm install && npm run build && npm test`; `npm run start:prod`. The API implements the provisional Android issuer contract in the stacked Android PR #12 (not yet on main). All protocol POST routes accept application/cbor; the trust response is a CBOR byte string containing a signed package. Health remains JSON. See Android contract for field layout.
 
-## Tech stack
-- NestJS
-- TypeScript
-- Node.js
+## Admin API
+Bearer token required for GET /v1/admin/summary, wallets, coins, conflicts, events (bounded pagination with after), POST /v1/admin/revoke (JSON: kind=wallet with wallet; new_keys or model with brand/model/profile; serial with unsigned hex serial). Full revocation is deliberate admin action, not an automatic model-wide response. Dashboard counters reflect known ledger, not unknown offline payments. Events are durable, read via API; no webhook dispatcher. No production identity or payout.
 
-## How to run
-```bash
-npm install
-npm run start:dev
-```
+## MOCK demo
+`npm run demo:conflict` creates a temporary dedicated issuer, synthetic attestation root, separate network and SQLite file, and runs two signed redeem spends in one report and after an earlier redemption. No permissive verifier bypass; synthetic root is trusted only in test config. This is a backend demonstration, not yet a separate distributed Android MOCK payment demo.
 
-The API is available at `http://localhost:3000`. Check its health with:
-
-```bash
-curl http://localhost:3000/health
-```
-
-## API
-### `GET /health`
-Returns the current application status and server timestamp.
-
-## Project structure
-- `src/main.ts` — application bootstrap
-- `src/app.module.ts` — root NestJS module
-- `src/health/health.controller.ts` — health-check endpoint
-
-## Author
-P4tkry (https://github.com/P4tkry/)
-
-## Licence
-Copyright (c) 2026 Patryk Rusak
-
-Permission is granted to use, copy, modify, and distribute this software 
-for non-commercial purposes only.
-
-Commercial use is strictly prohibited without permission.
+## Remaining
+Physical Android X.509 fixtures and PKIX parity audit; Android integration; immutable historical configuration archive and effective revocation policy changes; signed dispute response extension (current result remains immutable with newer trust); server-side evidence references, larger/incremental report support beyond 1 MiB, rate limits, authenticated upload initiation, global issuance budget, backups and external outbox delivery; full dashboard UI. Verify build/CI before merge.

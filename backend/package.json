@@ -11,9 +11,10 @@
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main.js",
     "lint": "eslint \"{src,test}/**/*.ts\" --fix",
-    "test": "jest",
+    "test": "jest --runInBand",
     "test:watch": "jest --watch",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "demo:conflict": "jest --runInBand src/settlement/settlement.spec.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.0",
@@ -43,5 +44,8 @@
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
     "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=22.13.0 <25"
   }
 }

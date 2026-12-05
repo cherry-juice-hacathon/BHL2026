@@ -20,6 +20,7 @@ export class LedgerDb{
  CREATE TABLE IF NOT EXISTS online_results(id TEXT PRIMARY KEY,kind TEXT NOT NULL,coin TEXT NOT NULL,wallet TEXT NOT NULL,entry BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS policies(id TEXT PRIMARY KEY,body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS trust(version INTEGER PRIMARY KEY,package BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS disabled_models(brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL,PRIMARY KEY(brand,model,profile));
  CREATE TABLE IF NOT EXISTS revoked_models(brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL,PRIMARY KEY(brand,model,profile));
  CREATE TABLE IF NOT EXISTS revoked_serials(serial TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
@@ -27,7 +28,7 @@ export class LedgerDb{
  CREATE TABLE IF NOT EXISTS reports(hash TEXT PRIMARY KEY,wallet TEXT NOT NULL,body BLOB NOT NULL,result BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS issuance(wallet TEXT PRIMARY KEY,total TEXT NOT NULL);
  `);
- this.tx(()=>{for(const [k,v] of [['network',cfg.network.toString('hex')],['issuer',cfg.spki.toString('hex')]]){const old=this.get('SELECT v FROM meta WHERE k=?',k);check(!old||old.v===v,'Database belongs to another issuer/network');this.run('INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)',k,v);}});}
+ this.tx(()=>{for(const [k,v] of [['network',cfg.network.toString('hex')],['issuer',cfg.spki.toString('hex')],['mode',cfg.attestation.mock?'MOCK':'TEST']]){const old=this.get('SELECT v FROM meta WHERE k=?',k);check(!old||old.v===v,'Database belongs to another issuer/network');this.run('INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)',k,v);}});}
  tx<T>(fn:()=>T):T{this.sql.exec('BEGIN IMMEDIATE');try{const x=fn();this.sql.exec('COMMIT');return x;}catch(e){this.sql.exec('ROLLBACK');throw e;}}
  get(q:string,...v:(string|number|Buffer|null)[]):any{return this.sql.prepare(q).get(...v);}
  all(q:string,...v:(string|number|Buffer|null)[]):any[]{return this.sql.prepare(q).all(...v);}

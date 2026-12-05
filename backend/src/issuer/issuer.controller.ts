@@ -1,7 +1,7 @@
-import {Body,Controller,Header,Post,BadRequestException} from '@nestjs/common';
+import {Body,Controller,Header,Post,BadRequestException,StreamableFile} from '@nestjs/common';
 import {Cbor,check,decode,encode} from '../protocol/cbor';
 import {Issuer} from './issuer';
-export function binary(body:unknown,fn:(v:Cbor)=>Cbor):Buffer{try{check(Buffer.isBuffer(body));return encode(fn(decode(body)));}catch(e){throw new BadRequestException('Invalid or ineligible protocol request');}}
+export function binary(body:unknown,fn:(v:Cbor)=>Cbor):StreamableFile{try{check(Buffer.isBuffer(body));return new StreamableFile(encode(fn(decode(body))),{type:'application/cbor'});}catch(e){throw new BadRequestException('Invalid or ineligible protocol request');}}
 @Controller('v1')
 export class IssuerController{
  constructor(private readonly issuer:Issuer){}
