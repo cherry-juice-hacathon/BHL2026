@@ -32,7 +32,7 @@ internal fun SQLiteDatabase.setState(table: String, state: String, where: String
 
 /** Single private database per network and wallet. No destructive migration. */
 internal class WalletDatabase(context: Context, name: String) :
-    SQLiteOpenHelper(context.applicationContext,name,null,2) {
+    SQLiteOpenHelper(context.applicationContext,name,null,3) {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         listOf(
@@ -48,12 +48,14 @@ internal class WalletDatabase(context: Context, name: String) :
             "CREATE TABLE spends(coin_id TEXT PRIMARY KEY, tx_id TEXT NOT NULL, body BLOB NOT NULL, witness BLOB NOT NULL)",
             "CREATE TABLE conflicts(coin_id TEXT NOT NULL, tx_a TEXT NOT NULL, tx_b TEXT NOT NULL, body_a BLOB NOT NULL, witness_a BLOB NOT NULL, body_b BLOB NOT NULL, witness_b BLOB NOT NULL, reported INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(coin_id,tx_a,tx_b))",
             "CREATE TABLE quarantine(coin_id TEXT PRIMARY KEY)",
-            "CREATE TABLE trust_state(id INTEGER PRIMARY KEY CHECK(id=1), package BLOB NOT NULL)"
+            "CREATE TABLE trust_state(id INTEGER PRIMARY KEY CHECK(id=1), package BLOB NOT NULL)",
+            "CREATE TABLE settlement_queue(id TEXT PRIMARY KEY, coin_id TEXT NOT NULL REFERENCES coins(id), kind TEXT NOT NULL, body BLOB NOT NULL, target_alias TEXT UNIQUE, target_bundle BLOB, signature BLOB, result BLOB, state TEXT NOT NULL)"
         ).forEach { db.execSQL(it) }
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion==1 && newVersion==2) { "Explicit wallet migration required" }
-        db.execSQL("CREATE TABLE trust_state(id INTEGER PRIMARY KEY CHECK(id=1), package BLOB NOT NULL)")
+        require(oldVersion in 1..2 && newVersion==3) { "Explicit wallet migration required" }
+        if(oldVersion==1) db.execSQL("CREATE TABLE trust_state(id INTEGER PRIMARY KEY CHECK(id=1), package BLOB NOT NULL)")
+        db.execSQL("CREATE TABLE settlement_queue(id TEXT PRIMARY KEY, coin_id TEXT NOT NULL REFERENCES coins(id), kind TEXT NOT NULL, body BLOB NOT NULL, target_alias TEXT UNIQUE, target_bundle BLOB, signature BLOB, result BLOB, state TEXT NOT NULL)")
     }
 
     fun <T> write(block:(SQLiteDatabase)->T): T {

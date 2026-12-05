@@ -41,4 +41,5 @@ class IssuerHttpClient(base:String) {
     suspend fun mint(request:Cbor.Dict):ByteArray=call("v1/mint",CborCodec.encode(request))
     suspend fun trust(request:Cbor.Dict):ByteArray=call("v1/trust",CborCodec.encode(request))
     suspend fun settlementChunk(request:ByteArray):ByteArray=call("v1/settlement/chunk",request)
+    suspend fun settlementResult(request:ByteArray):ByteArray=call("v1/settlement/result",request)
 }

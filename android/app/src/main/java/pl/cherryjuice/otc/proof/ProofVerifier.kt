@@ -27,6 +27,10 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
     fun validateHistory(bundleBytes: ByteArray, trust: ProofTrust): VerifiedGraph =
         verify(bundleBytes,trust,null,null,null,null)
 
+    /** Local history for online refresh: independently bounded, not the current P2P size cap. */
+    fun validateStoredHistory(bundleBytes:ByteArray,trust:ProofTrust):VerifiedGraph =
+        verify(bundleBytes,trust,null,null,null,null,true)
+
     /** PREPARE: paidBody is canonical TxBody, no paid witnesses. */
     fun prepare(bundleBytes: ByteArray, paidBody: ByteArray, expected: ExpectedPayment,
                 trust: ProofTrust): VerifiedGraph =
@@ -45,11 +49,13 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
     }
 
     private fun verify(bundleBytes: ByteArray, trust: ProofTrust, paidBytes: ByteArray?,
-                       expected: ExpectedPayment?, mode: GraphMode?, receiptBytes: ByteArray?): VerifiedGraph {
+                       expected: ExpectedPayment?, mode: GraphMode?, receiptBytes: ByteArray?, stored:Boolean=false): VerifiedGraph {
         val current=signedPolicy(trust.currentSignedPolicy,trust.issuerSpki)
-        val limits=CborLimits(maxBytes=current.maxBundleBytes)
+        require(!stored || mode==null)
+        val maxBytes=if(stored) 1024*1024 else current.maxBundleBytes
+        val limits=CborLimits(maxBytes=maxBytes)
         val wireSize=bundleBytes.size.toLong()+(paidBytes?.size?:0)+(receiptBytes?.size?:0)
-        require(wireSize<=current.maxBundleBytes)
+        require(wireSize<=maxBytes)
         val bundle=ProtocolSchema.decode(Type.PROOF_BUNDLE,bundleBytes,structural,limits)
         fun table(i: Int)=bundle[i].dict().values.mapKeys { (k,_) -> k.bytesValue() }
         val mints=table(0); val transactions=table(1); val offers=table(2)
@@ -115,7 +121,7 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
             require(nodes.put(id,node)==null) { "Paid transaction must be separate from ancestors" }
             node
         } else null
-        require(nodes.isNotEmpty() && nodes.size<=current.maxNodes)
+        require(nodes.isNotEmpty() && nodes.size<=if(stored) 4096 else current.maxNodes)
         if(mode==GraphMode.PREPARE) require(paid!!.policyHash==current.hash)
 
         // Index deterministic output IDs before processing. Reject duplicate coin IDs and
