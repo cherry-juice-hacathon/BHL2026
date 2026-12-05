@@ -22,17 +22,7 @@ internal class ActivationPreflight(private val secureLock: Boolean) {
      */
     fun selectStrongest(test: (HardwareProfile) -> Unit = ::probe): HardwareProfile? {
         if (!secureLock) return null
-        for (profile in listOf(HardwareProfile.STRONGBOX, HardwareProfile.TEE)) {
-            try {
-                test(profile)
-                return profile
-            } catch (e: java.util.concurrent.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // A failed profile is never selected; test the other hardware profile.
-            }
-        }
-        return null
+        return HardwareProfile.strongestPassing(test)
     }
 
     /** Disposable key, exact payment-key parameters, no signature and no software fallback.
