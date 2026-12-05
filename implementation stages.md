@@ -15,12 +15,12 @@ The tracker describes code present in this revision, including the current PR. *
 | A2. CBOR and protocol | Partial | Deterministic CBOR, uint64, strict schemas, IDs, typed payment/mint models, initial shared vectors | Complete vectors, Kotlin/TS interoperability, protocol agreement and test execution | [PR #5](https://github.com/cherry-juice-hacathon/BHL2026/pull/5) |
 | A3. ProofVerifier | Partial | Signed history, ownership, policy and graph checks; PREPARE/FINAL; current acceptance checks | Additional graph/conflict fixtures, authenticated trust, session integration and execution tests | [PR #6](https://github.com/cherry-juice-hacathon/BHL2026/pull/6) |
 | A4. Wallet and storage | Partial | SQLite UTXO and proof storage; mint import; balance and deterministic selection; immutable intents and per-input signature journal; reservations, prepared READY, inbox/outbox, local conflict/quarantine, recovery and ACK verification | Run tests; wallet registration and authenticated trust store; proof bundle construction; missing-prepared PAYMENT_REPLAY; complete conflict evidence export; encryption and storage optimization | `wallet/` / current PR |
-| A5. Nearby Connections | Not started | — | Runtime permissions, discovery/advertising, user token confirmation, bounded payloads, authenticated SESSION_AUTH and RESUME | Z8 |
+| A5. Nearby Connections | Partial | Foreground point-to-point discovery/advertising, explicit token confirmation, bounded bytes/stream transfer, runtime permission list and lifecycle close | SESSION_AUTH/RESUME in protocol engine, actual permission UI and two-device tests | transport/ |
 | A6. Payment engine | Not started | — (building blocks in A1–A4) | Connect UI/signing/transport/wallet; full PREPARE–READY–sign–FINAL–ACK, multi-input, retry, crash recovery and change | Z7–Z10 |
 | A7. Issuer and settlement client | Not started | — (protocol models available) | Registration, mint requests, authenticated monotonic trust storage, TRUST_SYNC, settlement, redeem and refresh | Z5, Z11–Z13 |
 | A8. Wallet UI | Not started | Diagnostic UI only (A0) | Home, Pay, Receive, Settle, history, offline/error states | Z16 |
 
-**Next Android stage:** A5 — Nearby Connections transport. A4 integration and testing remain open; A6 will connect the wallet journal and actual signer to authenticated transport. Backend issuer API and signed trust store can proceed in parallel.
+**Next Android stage:** A6 — Payment engine and authenticated sessions. A4 integration and testing remain open; A6 will connect the wallet journal and actual signer to authenticated transport. Backend issuer API and signed trust store can proceed in parallel.
 
 ## Specification tasks (all project components)
 
@@ -33,7 +33,7 @@ The tracker describes code present in this revision, including the current PR. *
 | Z5 | P0 | Wallets, issuance and offers | Partial | Models, verification, local mint import and offer persistence | Issuer registration/mint endpoints, wallet cert persistence, end-to-end issuance |
 | Z6 | P0 | DAG, limits and bindings | Partial | ProofVerifier, local acceptance and conflict persistence | Full fixture coverage, authenticated trust, end-to-end tests, exportable evidence |
 | Z7 | P0 | Multi-input payment and change without ACK | Partial | Models, selection, per-input durable signatures, atomic outbox/change path | Actual CoinSigner orchestration, proof builder, end-to-end payment |
-| Z8 | P0 | Nearby transport | Not started | — | Local transport and authenticated session |
+| Z8 | P0 | Nearby transport | Partial | Nearby adapter and bounded payload transport | Wallet session authentication, two-device testing |
 | Z9 | P0 | Durable state, retransmission, failures | Partial | SQLite journal, input states, reservations, inbox/outbox, restart recovery, short resume lookup | Full replay from missing preparation, fault-injection tests, signed recovery/export |
 | Z10 | P0 | User authentication | Partial | CoinSigner CryptoObject and durable SIGNING state | Connect signer to journal; physical auth/cancellation tests |
 | Z11 | P1 | Settlement/conflict detection | Partial | Local signed conflict records/quarantine | Server settlement and conflict evidence, upload/reporting |

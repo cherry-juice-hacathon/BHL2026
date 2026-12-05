@@ -26,6 +26,8 @@ kotlin {
     }
 }
 dependencies {
+    implementation("com.google.android.gms:play-services-nearby:19.5.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("org.bouncycastle:bcprov-jdk18on:1.80")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
