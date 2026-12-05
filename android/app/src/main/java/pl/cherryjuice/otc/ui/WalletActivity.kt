@@ -505,10 +505,8 @@ class WalletActivity:Activity() {
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
     }
     private fun requireActivation(profile:HardwareProfile) {
-        require(online()){"Połącz się z Internetem"}
-        require(secure()){"Ustaw bezpieczną blokadę ekranu"}
-        require(hardwareHint()){"Brak lokalnej flagi sprzętowego limitu użyć"}
-        require(profile!=HardwareProfile.STRONGBOX||strongBox()){"StrongBox niedostępny"}
+        val preflight=ActivationPreflight(online(),secure(),singleUse(),limitedUse(),strongBox())
+        preflight.failure(profile)?.let { throw IllegalArgumentException(it) }
     }
     private fun renderSetup(c:SetupConfig?,message:String) {
         if(c!=null) {
