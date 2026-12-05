@@ -1,4 +1,8 @@
 FROM node:22-bookworm-slim AS build
+# Settlement tests generate X.509 fixtures using the OpenSSL CLI.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/backend
 COPY backend/package*.json ./
 RUN npm install --no-audit --no-fund
