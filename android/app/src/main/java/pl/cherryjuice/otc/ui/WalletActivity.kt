@@ -101,7 +101,7 @@ class WalletActivity:Activity() {
         window.setDecorFitsSystemWindows(false)
         screen()
         text("UnplugPay",28f,bold=true)
-        text("Portfel demonstracyjny OTC-TEST",14f,muted)
+        text("Twój portfel",14f,muted)
         status=text("Otwieranie portfela…",16f)
         work=scope.launch {
             try {
@@ -264,8 +264,8 @@ class WalletActivity:Activity() {
             text("Portfel jest gotowy",34f,bold=true,center=true)
             text("Certyfikat portfela i pakiet zaufania zostały zweryfikowane.",18f,pale,center=true)
             val card=panel()
-            text("Dostępne środki testowe",18f,pale,card)
-            text(PaymentEngine.formatAmount(snapshot.balance)+" OTC-TEST",36f,target=card,bold=true)
+            text("Dostępne środki",18f,pale,card)
+            text(PaymentEngine.formatAmount(snapshot.balance)+" OTC",36f,target=card,bold=true)
             status=text(message.ifBlank{"Możesz odbierać płatności offline."},18f)
             button("Przejdź do portfela"){justRegistered=false;launchAction("Odczyt portfela…"){""}}
             return
@@ -273,7 +273,6 @@ class WalletActivity:Activity() {
         screen()
         observedOnline=online()
         text("UnplugPay",26f,bold=true)
-        text("OTC-TEST · bez rzeczywistych pieniędzy",14f,pale)
         text("Portfel · "+(c?.pseudonym?:"Portfel"),16f,pale)
         status=text(message.ifBlank { "Gotowy do operacji" },18f,
             if(message.startsWith("Operacja niepotwierdzona"))Color.rgb(255,195,166) else pale)
@@ -301,7 +300,7 @@ class WalletActivity:Activity() {
             page=Page.PAYMENTS
             launchAction("Odbieranie…") {
                 val amount=askAmount("Kwota do odebrania",minOf(snapshot.policy.holdMax,snapshot.policy.maxOutput))?:return@launchAction "Anulowano"
-                status.text="Oczekiwanie na płatnika · "+format(amount)+" OTC-TEST"
+                status.text="Oczekiwanie na płatnika · "+format(amount)+" OTC"
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(true){ session->outcome(engine.receive(session,amount)) }
             }
@@ -313,7 +312,7 @@ class WalletActivity:Activity() {
                 val card=panel()
                 text("Dostępne środki",18f,pale,card)
                 text(format(snapshot.balance),46f,target=card,bold=true)
-                text("OTC-TEST · bez rzeczywistych pieniędzy",16f,pale,card)
+                text("OTC",16f,pale,card)
                 paymentButtons()
                 val trust=panel()
                 text("Pakiet zaufania v"+snapshot.version,20f,
@@ -323,11 +322,11 @@ class WalletActivity:Activity() {
                 val transfers=panel()
                 text("Stan operacji",22f,target=transfers,bold=true)
                 text("Niedostarczone płatności: "+snapshot.pending.size,18f,pale,transfers)
-                snapshot.pendingAmount?.let { text("Kwota niedostarczonych: "+format(it)+" OTC-TEST",16f,pale,transfers) }
+                snapshot.pendingAmount?.let { text("Kwota niedostarczonych: "+format(it)+" OTC",16f,pale,transfers) }
                 val uncertain=snapshot.coins.filter{it.state==CoinState.UNCERTAIN}
                 val uncertainAmount=runCatching{ProtocolSchema.checkedSum(uncertain.map{it.coin.output.amount})}.getOrNull()
                 text("Niepewne wejścia: "+uncertain.size+
-                    (uncertainAmount?.let{" · "+format(it)+" OTC-TEST" }?:""),18f,pale,transfers)
+                    (uncertainAmount?.let{" · "+format(it)+" OTC" }?:""),18f,pale,transfers)
                 text("Wnioski online: "+snapshot.onlineIntents.size,18f,pale,transfers)
                 if(snapshot.pending.isNotEmpty()||snapshot.signing.isNotEmpty()||snapshot.incoming.any{!it.accepted})
                     button("Sprawdź status transferu",true,transfers){navigate(Page.PAYMENTS)}
@@ -346,7 +345,7 @@ class WalletActivity:Activity() {
                 waiting.forEach { record ->
                     val card=panel()
                     text("Oczekujący odbiór",22f,Color.rgb(255,202,127),card,true)
-                    text(format(record.amount)+" OTC-TEST",22f,target=card,bold=true)
+                    text(format(record.amount)+" OTC",22f,target=card,bold=true)
                     text("Transfer "+record.txId.hex().take(12),16f,pale,card)
                     button("Wznów odbiór",target=card) {
                         launchAction("Wznawianie wybranej płatności…") {
@@ -373,12 +372,12 @@ class WalletActivity:Activity() {
         snapshot.signing.forEach { plan ->
             val card=panel()
             text("Niedokończone podpisy",22f,Color.rgb(255,202,127),card,true)
-            text(format(plan.amount)+" OTC-TEST · "+plan.peerName,18f,pale,card)
+            text(format(plan.amount)+" OTC · "+plan.peerName,18f,pale,card)
             button("Dokończ tę płatność",target=card) {
                 launchAction("Kontynuowanie podpisów…") {
                     val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                     outcome(engine.finishSigning(this@WalletActivity,plan){amount,name->
-                        ask("Dokończ tę samą płatność",PaymentEngine.formatAmount(amount)+" OTC-TEST dla "+name)
+                        ask("Dokończ tę samą płatność",PaymentEngine.formatAmount(amount)+" OTC dla "+name)
                     })
                 }
             }
@@ -422,7 +421,7 @@ class WalletActivity:Activity() {
                         text(directionLabel+" · "+historyKind(rec.kind),18f,pale,card,true)
                         val signedOrReceived=rec.incoming||rec.state in setOf("DELIVERED","SIGNED_PENDING","SETTLED")
                         val prefix=if(rec.kind=="REFRESH")"" else if(rec.incoming)"+" else if(signedOrReceived)"−" else ""
-                        text(prefix+format(rec.amount)+" OTC-TEST",24f,target=card,bold=true)
+                        text(prefix+format(rec.amount)+" OTC",24f,target=card,bold=true)
                         if(!signedOrReceived)text("Kwota zlecenia, nie potwierdzony wydatek.",14f,pale,card)
                         text(historyState(rec.state),18f,pale,card)
                         text("ID "+rec.txId.hex().take(12)+" · "+(if(rec.kind=="PAYMENT")"Portfel " else "")+rec.peer.take(12),14f,pale,card)
@@ -455,7 +454,7 @@ class WalletActivity:Activity() {
                 if(snapshot.coins.isEmpty())text("Brak zapisanych monet",18f,pale)
                 snapshot.coins.takeLast(100).reversed().forEach { coin ->
                     val card=panel()
-                    text(format(coin.coin.output.amount)+" OTC-TEST",22f,target=card,bold=true)
+                    text(format(coin.coin.output.amount)+" OTC",22f,target=card,bold=true)
                     text(stateLabel(coin.state),18f,pale,card)
                     text("Moneta "+coin.coin.coinId.hex().take(12),14f,pale,card)
                 }
@@ -463,10 +462,10 @@ class WalletActivity:Activity() {
             }
             Page.FUNDS -> {
                 heading("Zarządzaj środkami","Emisja, wykup i odświeżanie wymagają Internetu")
-                text(format(snapshot.balance)+" OTC-TEST",36f,bold=true)
+                text(format(snapshot.balance)+" OTC",36f,bold=true)
                 if(!online())text("Brak Internetu. Możesz nadal wykonywać płatności offline.",18f,pale)
-        button("Zasil portfel testowy (online)") {
-            launchAction("Emisja testowa…") {
+        button("Zasil portfel (online)") {
+            launchAction("Zasilanie portfela…") {
                 require(online()){"Wymagany Internet"}
                 val amount=askAmount("Kwota emisji",snapshot.policy.maxOutput)?:return@launchAction "Anulowano"
                 MintClient(this@WalletActivity,setup,wallet).mint(amount)
@@ -480,7 +479,7 @@ class WalletActivity:Activity() {
                     launchAction(label+"…") {
                         require(online()) { "Wymagany Internet" }
                         val selected=chooseCoin(available)?:return@launchAction "Anulowano"
-                        if(!ask(label,PaymentEngine.formatAmount(selected.coin.output.amount)+" OTC-TEST; podpis zużywa stary klucz."))
+                        if(!ask(label,PaymentEngine.formatAmount(selected.coin.output.amount)+" OTC; podpis zużywa stary klucz."))
                             return@launchAction "Anulowano"
                         val op=OnlineOperations(this@WalletActivity,wallet,requireNotNull(c).profile)
                         val intent=op.prepare(kind,selected.coin.coinId)
@@ -553,7 +552,7 @@ class WalletActivity:Activity() {
                                 val incoming:List<WalletRepository.IncomingRecovery>,
                                 val history:List<WalletRepository.PaymentHistoryRow>,val policy:ProofPolicy)
     private fun historyKind(value:String)=when(value) {
-        "ISSUE"->"Zasilenie testowe"
+        "ISSUE"->"Zasilenie"
         "REDEEM"->"Wykup"
         "REFRESH"->"Odświeżenie"
         else->"Płatność offline"
@@ -630,7 +629,7 @@ class WalletActivity:Activity() {
         if(c!=null) {
             screen(true)
             text("UnplugPay",28f,bold=true)
-            heading("Dokończ rejestrację","OTC-TEST · bez rzeczywistych pieniędzy")
+            heading("Dokończ rejestrację","Aktywacja portfela u emitenta")
             status=text(message.ifBlank{"Rejestracja wymaga połączenia z emitentem."},18f,muted)
             val card=panel()
             text(c.pseudonym,24f,target=card,bold=true)
@@ -650,7 +649,6 @@ class WalletActivity:Activity() {
         screen(step!=Step.WELCOME)
         text("UnplugPay",28f,bold=true)
         if(step!=Step.WELCOME) {
-            text("OTC-TEST · bez rzeczywistych pieniędzy",14f,muted)
             val index=step.ordinal
             text("Krok "+index+" z 4",16f,muted,bold=true)
             val progress=row()
@@ -670,7 +668,6 @@ class WalletActivity:Activity() {
                 space(18,hero);space(16)
                 text("Jednorazowa rejestracja wymaga Internetu. Płatności później działają offline.",18f,pale)
                 button("Utwórz portfel"){goStep(Step.HARDWARE)}
-                text("OTC-TEST · bez rzeczywistych pieniędzy",16f,pale,center=true)
             }
             Step.HARDWARE -> {
                 heading("Sprawdźmy Twój telefon","")
@@ -750,7 +747,7 @@ class WalletActivity:Activity() {
                 heading("Aktywuj portfel","Jednorazowa rejestracja u emitenta")
                 check("Internet dostępny",online())
                 text("Pseudonim: "+draftName,18f,muted)
-                text("Konfiguracja testowa emitenta",22f,bold=true)
+                text("Konfiguracja emitenta",22f,bold=true)
                 text("Adres, klucz publiczny i identyfikator sieci uzyskaj z niezależnie zweryfikowanego źródła. Nie pobieramy automatycznie niezaufanego klucza.",18f,muted)
                 input("Adres HTTPS emitenta",draftUrl,InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI){draftUrl=it}
                 input("network_id (64 znaki hex)",draftNetwork){draftNetwork=it}
@@ -844,7 +841,7 @@ class WalletActivity:Activity() {
     }
     private suspend fun chooseCoin(coins:List<LocalCoin>):LocalCoin?=withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { c ->
-            val labels=coins.map{PaymentEngine.formatAmount(it.coin.output.amount)+" OTC-TEST · "+it.coin.coinId.hex().take(8)}
+            val labels=coins.map{PaymentEngine.formatAmount(it.coin.output.amount)+" OTC · "+it.coin.coinId.hex().take(8)}
             val dialog=AlertDialog.Builder(this@WalletActivity).setTitle("Wybierz monetę")
                 .setItems(labels.toTypedArray()){_,index->if(c.isActive)c.resume(coins[index])}
                 .setNegativeButton("Anuluj"){_,_->if(c.isActive)c.resume(null)}
@@ -888,7 +885,6 @@ class WalletActivity:Activity() {
             val sheet=paymentSheet()
             fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
             text("Połącz telefony",30f,Color.WHITE,sheet.body,true)
-            text("OTC-TEST · bez rzeczywistych pieniędzy",14f,pale,sheet.body)
             text("Porównaj kod na obu ekranach.",18f,pale,sheet.body)
             val card=panel(sheet.body)
             text(token,40f,Color.WHITE,card,true,true)
@@ -905,14 +901,13 @@ class WalletActivity:Activity() {
             val sheet=paymentSheet()
             fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
             text("Potwierdź płatność",30f,Color.WHITE,sheet.body,true)
-            text("OTC-TEST · bez rzeczywistych pieniędzy",14f,pale,sheet.body)
             val card=panel(sheet.body)
             text("Kwota",16f,pale,card)
-            text(format(amount)+" OTC-TEST",36f,Color.WHITE,card,true)
+            text(format(amount)+" OTC",36f,Color.WHITE,card,true)
             text("Odbiorca: "+name,20f,Color.WHITE,card,true)
             text("Kod połączenia: "+(connectionToken?:"—"),18f,pale,card)
-            text("Reszta z wybranych monet: "+format(change)+" OTC-TEST",18f,pale,card)
-            text("Przewidywane saldo po płatności: "+(remaining?.let{format(it)+" OTC-TEST"}?:"nieznane"),18f,pale,card)
+            text("Reszta z wybranych monet: "+format(change)+" OTC",18f,pale,card)
+            text("Przewidywane saldo po płatności: "+(remaining?.let{format(it)+" OTC"}?:"nieznane"),18f,pale,card)
             text("Sprawdź odbiorcę, kwotę i wcześniej porównany kod. Płatność jest nieodwracalna. System poprosi o autoryzację podpisu.",18f,pale,sheet.body)
             text("Anulowanie teraz nie tworzy podpisu płatności.",18f,Color.rgb(255,202,127),sheet.body,true)
             button("Potwierdź i zapłać",target=sheet.footer){finish(true)}
@@ -928,9 +923,8 @@ class WalletActivity:Activity() {
             var raw="0"
             fun finish(value:ULong?) {if(c.isActive)c.resume(value);sheet.dialog.dismiss()}
             text(title,30f,Color.WHITE,sheet.body,true)
-            text("OTC-TEST · bez rzeczywistych pieniędzy",14f,pale,sheet.body)
-            val display=text("0 OTC-TEST",36f,Color.WHITE,sheet.body,true,true)
-            text("Limit: "+format(limit)+" OTC-TEST",16f,pale,sheet.body,center=true)
+            val display=text("0 OTC",36f,Color.WHITE,sheet.body,true,true)
+            text("Limit: "+format(limit)+" OTC",16f,pale,sheet.body,center=true)
             val error=text("Podaj dodatnią kwotę.",16f,Color.rgb(255,202,127),sheet.body)
             error.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
             val confirm=button("Potwierdź kwotę",target=sheet.footer){
@@ -939,7 +933,7 @@ class WalletActivity:Activity() {
             }
             button("Anuluj",true,sheet.footer){finish(null)}
             fun update() {
-                display.text=raw+" OTC-TEST"
+                display.text=raw+" OTC"
                 val amount=runCatching{parseAmount(raw.trimEnd(','))}.getOrNull()
                 confirm.isEnabled=amount!=null&&amount<=limit
                 error.text=when { amount==null->"Podaj dodatnią kwotę.";amount>limit->"Kwota przekracza limit.";else->"" }
