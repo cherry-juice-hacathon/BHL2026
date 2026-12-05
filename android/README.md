@@ -1,4 +1,4 @@
-# OneTimeCash Android hardware debug PoC
+# UnplugPay Android hardware debug PoC
 
 Diagnostic app only; no actual funds, payment protocol or secure-mode qualification.
 Open the android directory in Android Studio with JDK 17, Android SDK 35 and Gradle 8.9.

@@ -1,4 +1,4 @@
-# BHL2026 Backend
+# UnplugPay Backend
 Minimal NestJS backend exposing a health-check endpoint.
 
 ## Demo

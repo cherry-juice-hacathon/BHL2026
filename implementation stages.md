@@ -1,6 +1,7 @@
 # Implementation stages
 
-**Project:** BHL2026 / Cherry Juice — OneTimeCash  
+**Project:** UnplugPay / Cherry Juice
+
 **Updated:** 2026-12-05  
 **Specification:** [mechanism.md v0.2](mechanism.md), §21.1 and §22.
 
