@@ -27,7 +27,6 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.text.InputType
-import android.util.Base64
 import android.view.View
 import android.widget.*
 import kotlinx.coroutines.*
@@ -80,10 +79,6 @@ class WalletActivity:Activity() {
     private var justRegistered=false
     private var returningFromSecurity=false
     private var draftName=""
-    private var draftUrl=""
-    private var draftNetwork=""
-    private var draftIssuer=""
-    private var draftPatch="202601"
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,10 +88,6 @@ class WalletActivity:Activity() {
             page=Page.entries.firstOrNull{it.name==state.getString("page")}?:Page.HOME
             securityAccepted=state.getBoolean("security")
             draftName=state.getString("name","")
-            draftUrl=state.getString("url","")
-            draftNetwork=state.getString("network","")
-            draftIssuer=state.getString("issuer","")
-            draftPatch=state.getString("patch","202601")
         }
         window.setDecorFitsSystemWindows(false)
         screen()
@@ -118,9 +109,7 @@ class WalletActivity:Activity() {
         super.onSaveInstanceState(outState)
         outState.putString("step",step.name);outState.putString("page",page.name)
         outState.putBoolean("security",securityAccepted)
-        outState.putString("name",draftName);outState.putString("url",draftUrl)
-        outState.putString("network",draftNetwork);outState.putString("issuer",draftIssuer)
-        outState.putString("patch",draftPatch)
+        outState.putString("name",draftName)
     }
     private fun dp(value:Int)=(value*resources.displayMetrics.density+0.5f).toInt()
     private fun rounded(color:Int,radius:Int=24,stroke:Int?=null)=GradientDrawable().apply {
@@ -739,39 +728,30 @@ class WalletActivity:Activity() {
                 button("Kontynuuj") {
                     if(!secure())status.text="Ustaw PIN, wzór lub hasło blokady ekranu."
                     else if(!securityAccepted)status.text="Potwierdź zapoznanie się z ostrzeżeniem."
-                    else goStep(Step.ISSUER)
+                    else { goStep(Step.ISSUER); if(online())activateNewWallet() }
                 }
                 button("Wróć",true){goStep(Step.PROFILE)}
             }
             Step.ISSUER -> {
-                heading("Aktywuj portfel","Jednorazowa rejestracja u emitenta")
+                heading("Aktywuj portfel","Połączymy Cię automatycznie z UnplugPay.")
                 check("Internet dostępny",online())
                 text("Pseudonim: "+draftName,18f,muted)
-                text("Konfiguracja emitenta",22f,bold=true)
-                text("Adres, klucz publiczny i identyfikator sieci uzyskaj z niezależnie zweryfikowanego źródła. Nie pobieramy automatycznie niezaufanego klucza.",18f,muted)
-                input("Adres HTTPS emitenta",draftUrl,InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI){draftUrl=it}
-                input("network_id (64 znaki hex)",draftNetwork){draftNetwork=it}
-                input("SPKI emitenta (Base64)",draftIssuer){draftIssuer=it}
-                input("Minimalne poprawki OS (RRRRMM)",draftPatch,InputType.TYPE_CLASS_NUMBER){draftPatch=it}
-                button("Aktywuj portfel") {
-                    launchAction("Rejestrowanie portfela…") {
-                        require(online()){"Połącz się z Internetem"}
-                        require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
-                        status.text="Sprawdzanie zgodności telefonu…"
-                        val profile=profileChoice?:try { strongestProfile()?.profile?:error("Telefon niezgodny") }
-                            catch(_:ProbeInterrupted){return@launchAction "Sprawdzenie telefonu przerwane. Spróbuj ponownie."}
-                        profileChoice=profile
-                        val net=draftNetwork.trim();require(net.matches(Regex("[0-9a-fA-F]{64}"))){"Niepoprawny network_id"}
-                        val patch=draftPatch.trim();require(patch.matches(Regex("[0-9]{6}"))&&patch.takeLast(2).toInt() in 1..12){"Podaj poprawki w formacie RRRRMM"}
-                        val conf=SetupConfig(draftUrl.trim(),net.idBytes(),
-                            Bytes.of(Base64.decode(draftIssuer.trim(),Base64.DEFAULT)),
-                            draftName.trim(),profile,patch.toInt(),true)
-                        withContext(Dispatchers.IO){setup.configure(conf)}
-                        registerChecked()
-                    }
-                }
+                if(!online())text("Połącz się z Internetem, aby aktywować portfel.",18f,amber)
+                button("Aktywuj portfel"){activateNewWallet()}
                 button("Wróć",true){goStep(Step.SECURITY)}
             }
+        }
+    }
+    private fun activateNewWallet() {
+        launchAction("Łączenie z UnplugPay…") {
+            require(online()){"Połącz się z Internetem"}
+            require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
+            val profile=profileChoice?:try { strongestProfile()?.profile?:error("Telefon niezgodny") }
+                catch(_:ProbeInterrupted){return@launchAction "Sprawdzenie telefonu przerwane. Spróbuj ponownie."}
+            profileChoice=profile
+            val conf=IssuerDeployment.setup(draftName,profile)
+            withContext(Dispatchers.IO){setup.configure(conf)}
+            registerChecked()
         }
     }
     private fun openSecuritySettings() {
