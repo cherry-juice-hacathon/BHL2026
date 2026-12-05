@@ -139,9 +139,6 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
             }
             require(required==nodes.keys) { "Unrelated ancestor node" }
         }
-        // REFRESH is a signed issuer checkpoint, not a way to count the old coin and
-        // the refreshed coin in the same graph as independent value.
-        require(refreshed.none { it in coins }) { "Refresh source also present" }
 
         val attestation=AttestationVerifier(trust.attestationPolicy)
         var experimental=false
@@ -173,7 +170,7 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
         // Kahn-style bounded traversal, no recursion on untrusted graph.
         while(processed.size<nodes.size) {
             val ready=nodes.values.filter { n -> n.id !in processed &&
-                n.inputs.all { coins[it]?.originId in processed } }
+                n.inputs.all { input -> coins[input]?.originId?.let { it in processed } == true } }
             require(ready.isNotEmpty()) { "Missing input or cyclic graph" }
             ready.forEach { n ->
                 val pol=policy(n.policyHash)
@@ -250,10 +247,11 @@ class ProofVerifier(private val walletCertificateMessage: WalletCertificateMessa
                 processed.add(n.id)
             }
         }
+        require(refreshed.none { it in allInputs }) { "Refreshed input also spent in graph" }
         if(conflicts.isNotEmpty()) throw GraphConflict(conflicts.toList())
         val receiverCoin=paid?.let { coins.getValue(ProtocolIds.coinId(it.id,0uL)) }
         return VerifiedGraph(paid?.id,payer,receiver,receiverCoin,paid?.policyHash,mode,trust.version,
-            coins.toMap(),signedSpends.toList(),allInputs.toSet(),nodes.size,wireSize.toInt(),experimental)
+            coins.toMap(),signedSpends.toList(),(allInputs+refreshed).toSet(),nodes.size,wireSize.toInt(),experimental)
     }
 
     /**
