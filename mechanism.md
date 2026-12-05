@@ -4,7 +4,7 @@
 **Wersja:** 0.2 — specyfikacja MVP na hackathon (zastępuje 0.1)
 **Status:** niezaudytowany projekt badawczy; wyłącznie pieniądz demonstracyjny (OTC-TEST).
 
-> **Zmiany względem 0.1:** scenariusz płatności podczas awarii infrastruktury, warstwa rozliczenia i wykrywania konfliktów po odzyskaniu sieci, limity ryzyka (wartość, posiadanie, liczba przeskoków, ważność), certyfikaty portfeli i podpisane oferty (odpowiedzialność), lista dozwolonych modeli w atestacji, profil TEE obok StrongBox, transport Google Nearby Connections, uproszczone kodowanie kanoniczne, rozsyłanie pakietu zaufania przy okazji płatności, wyniki testu sprzętu, interfejs, technologie i rejestr decyzji projektowych.
+> **Zmiany względem 0.1:** scenariusz płatności podczas awarii infrastruktury, warstwa rozliczenia i wykrywania konfliktów po odzyskaniu sieci, konfigurowalne limity wartości monety i salda portfela, certyfikaty portfeli i podpisane oferty (odpowiedzialność), lista dozwolonych modeli w atestacji, profil TEE obok StrongBox, transport Google Nearby Connections, uproszczone kodowanie kanoniczne, rozsyłanie pakietu zaufania przy okazji płatności, wyniki testu sprzętu, interfejs, technologie i rejestr decyzji projektowych.
 
 ## Spis treści
 
@@ -38,7 +38,7 @@
 
 ## 1. Cel i zakres
 
-OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfonami **bez Internetu**, bez dodatkowego sprzętu, globalnego blockchaina i centralnej autoryzacji każdej płatności. Odbiorca może wydać otrzymane środki dalej offline, w granicach limitu przeskoków. Kopiowanie aplikacji, bazy lub systemu nie powinno pozwolić na podwójne wydanie.
+OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfonami **bez Internetu**, bez dodatkowego sprzętu, globalnego blockchaina i centralnej autoryzacji każdej płatności. Odbiorca może wydać otrzymane środki dalej offline. Kopiowanie aplikacji, bazy lub systemu nie powinno pozwolić na podwójne wydanie.
 
 **Kluczowa idea:** każde niewydane wyjście transakcji (UTXO) jest związane z nieeksportowalnym, sprzętowym kluczem ECDSA o budżecie **jednego podpisu**. Dane monet są kopiowalne, ale możliwość ich wydania nie — przy spełnieniu założeń sprzętowych.
 
@@ -48,7 +48,7 @@ OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfon
 
 **Druga linia obrony — wykrywanie po odzyskaniu łączności:** offline nie da się wykluczyć podwójnego wydania w każdych warunkach. Dlatego każdy portfel, który odzyska sieć, przesyła historię do emitenta. Emitent wykrywa konflikt dopiero wtedy, gdy otrzyma **obie** sprzeczne historie tej samej monety — mogą dotrzeć z różnych portfeli i w różnym czasie, a jeśli posiadacz jednej gałęzi nigdy się nie rozliczy, konflikt pozostanie niewykryty. Dwa różne ważne wydania tej samej monety są kryptograficznym dowodem złamania założenia sprzętowego: emitent rejestruje dowód, oznacza gałęzie jako sporne, wycofuje zaufanie do urządzenia, modelu lub portfela i rozsyła odwołania. **Późniejsze wykrycie nie cofa strat poniesionych już offline** — ogranicza jedynie dalsze szkody.
 
-**Trzecia linia obrony — limity** (wartość, posiadanie, liczba przeskoków, ważność): ograniczają skalę i czas trwania możliwej szkody.
+**Trzecia linia obrony — limity** wartości pojedynczej monety i salda portfela, konfigurowane przez emitenta: ograniczają skalę możliwej szkody. Środki nie wygasają i nie mają limitu przeskoków — świadomie przedkładamy ciągłość działania w długotrwałym kryzysie nad ograniczenie czasu trwania ewentualnej szkody (§13).
 
 **MVP:**
 - Android API 31+ (testowane na API 36), profil sprzętowy StrongBox lub TEE z potwierdzonym sprzętowym limitem użyć,
@@ -151,7 +151,7 @@ Warunek sprzętowy jest **hipotezą potwierdzaną na konkretnych modelach**, nie
 
 **Druga linia — wykrywanie i reakcja (§11, §12):** jeśli założenie sprzętowe zawiedzie, podwójne wydanie zostanie wykryte dopiero wtedy, gdy emitent otrzyma obie sprzeczne gałęzie. Konflikt jest dowodem kryptograficznym, wskazuje model i portfel, a odwołanie rozchodzi się także offline, przy okazji kolejnych płatności. Wykrycie nie cofa strat poniesionych offline przed rozejściem się odwołania.
 
-**Trzecia linia — limity (§13):** wartość pojedynczego wyjścia, posiadanie offline, liczba przeskoków od emisji i czas ważności ograniczają skalę i czas trwania szkody.
+**Trzecia linia — limity (§13):** wartość pojedynczego wyjścia i saldo portfela ograniczają skalę szkody. Nie ograniczają czasu jej trwania ani zasięgu: brak wygasania i limitu przeskoków to świadomie zaakceptowane ryzyko.
 
 **Nie zapewniamy** odporności na: kompromitację StrongBox/TEE lub korzeni atestacji przed wykryciem, utratę telefonu, kradzież środków przez złośliwy interfejs, odmowę usługi, utratę podpisu podczas awarii, aktualność odwołań bez kontaktu z siecią lub z innym portfelem. Całkowicie kopiowalne oprogramowanie bez sprzętu lub niezależnego stanu nie może zapobiegać podwójnemu wydaniu przy dwóch izolowanych telefonach.
 
@@ -231,7 +231,6 @@ MintBody {
   currency: "OTC-TEST"
   issuer_id: bytes32
   serial: bytes32
-  valid_until: uint                // sekundy Unix; sprawdzane zegarem uczciwego odbiorcy
   policy_version: uint
   outputs: array<Output>
 }
@@ -302,12 +301,10 @@ TrustPackage { body: TrustBody, signature: bytes }
 Policy {
   max_output_value: uint
   hold_max: uint
-  max_depth: uint
   max_bundle_bytes: uint
   max_nodes: uint
   max_certs_per_proof: uint
-  trust_max_age: uint
-  stale_trust_accept_max: uint
+  trust_max_age: uint             // po przekroczeniu: ostrzeżenie, bez blokady płatności
 }
 
 RedeemBody {
@@ -336,7 +333,7 @@ SettlementReport {
 
 Własność i kwota wynikają z podpisanego dokumentu pochodzenia. Każde wejście wskazuje istniejące wyjście, a nie lokalne saldo. Każde wyjście ma świeży klucz. Odrzucamy ponowne użycie klucza w dostępnym grafie; globalnej świeżości nie można dowieść offline. Jeśli oszust przypisze ten sam klucz do różnych monet, podpis powiązany z konkretnym wejściem nie pozwoli wydać obu tym samym podpisem; może jednak zablokować własne środki. Identyczny `coin_id` wolno zaliczyć tylko raz.
 
-**Głębokość monety:** `depth(mint output) = 0`, `depth(tx output) = 1 + max(depth(inputs))`. Wyjście z `depth > max_depth` jest odrzucane (§13).
+**Rozmiar historii:** każde przekazanie dokłada do dowodu monety kolejną transakcję, ofertę i atestacje nowych kluczy. Historia nie jest przycinana offline, więc moneta, której dowód przekroczy `max_nodes` lub `max_bundle_bytes`, nie może być dalej przekazana offline do czasu odświeżenia online (§11, §13).
 
 ---
 
@@ -429,7 +426,7 @@ Weryfikator MUSI:
 - Nie traktować tagu `rollbackResistance [303]` jako dowodu atomowego zużycia; nie zakładać możliwości wymuszenia go publicznym API.
 - Nie traktować atestacji przy generowaniu jako dowodu aktualnego stanu urządzenia ani dostępnego budżetu podpisów.
 
-Zegar niezaufanego systemu nie jest niezależnym źródłem prawdy. Ważność certyfikatów i monet sprawdza zegar **uczciwego odbiorcy**, którego atakujący nie kontroluje.
+Zegar niezaufanego systemu nie jest niezależnym źródłem prawdy. Ważność certyfikatów portfeli sprawdza zegar **uczciwego odbiorcy**, którego atakujący nie kontroluje.
 
 ---
 
@@ -459,7 +456,7 @@ sequenceDiagram
     Note over A,H: SK_A pozostaje w telefonie
 ```
 
-- Emitent podpisuje całe `mint_body`, w tym sieć, serial, wartość, właściciela, hash atestacji, ważność i wersję polityki.
+- Emitent podpisuje całe `mint_body`, w tym sieć, serial, wartość, właściciela, hash atestacji i wersję polityki.
 - Emitent zapisuje po swojej stronie powiązanie emisji z portfelem i osobą. Dane osobowe **nie** trafiają do dokumentów krążących offline; w ofertach widoczne są tylko `wallet_id` i `display_name`.
 - Emisja jest kontrolowana i idempotentna. Ponowny import identycznego Mint nie zwiększa salda.
 - Pojedyncze wyjście nie przekracza `max_output_value`; suma emisji dla portfela nie przekracza `hold_max`.
@@ -549,11 +546,11 @@ flowchart TD
     B -->|Nie| X["Odrzuć"]
     B -->|Tak| C{"Pełny DAG do emisji, brak cykli, liczba węzłów w limicie?"}
     C -->|Nie| X
-    C -->|Tak| D{"Emisje ważne i nieprzeterminowane, atestacje i oferty poprawne, brak odwołań?"}
+    C -->|Tak| D{"Emisje, atestacje i oferty poprawne, brak odwołań?"}
     D -->|Nie| X
     D -->|Tak| E{"Podpisy wszystkich wejść i brak konfliktu?"}
     E -->|Nie| X
-    E -->|Tak| F{"Suma wejść = suma wyjść, głębokość w limicie?"}
+    E -->|Tak| F{"Suma wejść = suma wyjść?"}
     F -->|Nie| X
     F -->|Tak| G{"Wyjście odpowiada lokalnej ofercie, limit posiadania OK?"}
     G -->|Nie| X
@@ -571,17 +568,14 @@ verifyPayment(package, expectedOffer, localState, trust):
     require nodeCount <= policy.max_nodes
     recompute every mint_id, tx_id, coin_id, offer_id and proof_id
     spentBy = map<coin_id, tx_id>()
-    depth   = map<coin_id, uint>()
 
     for node in topological order (each unique ID once):
         if Mint:
             require issuer key in trust.issuer_keys and valid signature
-            require now() <= mint.valid_until
             require valid serial, currency, policy_version
             for out in outputs:
                 require 0 < out.amount <= policy.max_output_value
                 require verifyAttestation(out, trust)        // §6.4
-                depth[coin_id(out)] = 0
         else:  // Transaction
             require nonempty, unique, sorted, resolved inputs
             require exactly one valid witness per input
@@ -591,8 +585,6 @@ verifyPayment(package, expectedOffer, localState, trust):
                 require ECDSA_verify(owner(input), spend_msg(tx_id, input), witness)
                 spentBy[input] = tx_id
             require checkedSum(inputs) == checkedSum(outputs)
-            d = 1 + max(depth[input] for input in inputs)
-            require d <= policy.max_depth
             offer = bundle.offers[tx.offer_id]
             require verifyWalletCert(offer.wallet_cert, trust) and not revoked
             require verifyOfferSignature(offer)
@@ -600,13 +592,12 @@ verifyPayment(package, expectedOffer, localState, trust):
             for out in outputs:
                 require 0 < out.amount <= policy.max_output_value
                 require verifyAttestation(out, trust)
-                depth[coin_id(out)] = d
         require no duplicate IDs or conflicting node definitions
 
     require requested output matches local offer, amount and key
     if already accepted same tx_id: return previous ACK    // ponowienie przed limitami: nie przyjmuje nowej wartości
     require localBalance + amount <= policy.hold_max
-    if trust.age > policy.trust_max_age: require amount <= policy.stale_trust_accept_max
+    if trust.age > policy.trust_max_age: warnUser(STALE_TRUST)   // ostrzeżenie, bez blokady; znane odwołania nadal obowiązują
     check conflicts against verified local history
     require requested output not already spent
     require local key reference exists (do not sign anything with it)
@@ -708,7 +699,7 @@ raiseConflict(coin, txA, txB):
 
 **Wykup:** posiadacz monety podpisuje `RedeemBody` kluczem monety (zużywając go). Wykup jest wydaniem w tym samym rejestrze, więc wykup monety wcześniej wydanej offline zostaje wykryty jako konflikt. Wykup jest idempotentny.
 
-**Odświeżenie:** posiadacz wymienia monetę na nową emisję z nowym kluczem. Zeruje to głębokość i przedłuża ważność. Odświeżenie jest idempotentne: emitent zapisuje nową emisję pod `refresh_id` w tej samej transakcji co zużycie monety, a ponowienie z tym samym `refresh_id` zwraca tę samą emisję.
+**Odświeżenie:** posiadacz wymienia monetę na nową emisję z nowym kluczem. Skraca to historię monety do nowej emisji, więc moneta znów mieści się w limitach technicznych (§13). Odświeżenie jest idempotentne: emitent zapisuje nową emisję pod `refresh_id` w tej samej transakcji co zużycie monety, a ponowienie z tym samym `refresh_id` zwraca tę samą emisję.
 
 **Tryb walidacji przy rozliczeniu:** raport może zawierać obie gałęzie konfliktu (portfel zgłasza dowód zapisany w `conflicts`, §16). Dlatego serwer sprawdza kryptograficzną poprawność wszystkich gałęzi, ale nie odrzuca raportu z powodu dwóch wydań tego samego wejścia — przekazuje je do `raiseConflict`.
 
@@ -730,27 +721,26 @@ Pakiet zaufania (§5, `TrustPackage`) jest podpisany przez emitenta i ma monoton
 
 Telefony **nie uruchamiają usług w tle** i nie tworzą stałej sieci mesh. Dane wędrują wyłącznie przy okazji płatności, bez dodatkowego zużycia energii.
 
-Jeśli pakiet jest starszy niż `trust_max_age`, aplikacja wyświetla ostrzeżenie, a odbiorca przyjmuje płatności tylko do `stale_trust_accept_max`.
+Jeśli pakiet jest starszy niż `trust_max_age`, aplikacja wyświetla ostrzeżenie, ale nie blokuje płatności. Odwołania znane z posiadanego pakietu nadal obowiązują.
 
 ---
 
 ## 13. Limity ryzyka
 
-Wartości MVP (konfigurowane w `Policy`, zmieniane przez pakiet zaufania):
+Wartości MVP (konfigurowane przez emitenta w `Policy`, zmieniane przez pakiet zaufania):
 
 | Parametr | Wartość MVP | Cel |
 |---|---|---|
 | `max_output_value` | 200,00 OTC | Maksymalna wartość jednej monety |
 | `hold_max` | 500,00 OTC | Maksymalne posiadanie offline na portfel (egzekwowane przez uczciwego odbiorcę) |
-| `max_depth` | 10 przeskoków od emisji | Ogranicza zasięg ewentualnej fałszywej monety i rozmiar historii; wymusza okresowe odświeżenie |
-| ważność emisji (`valid_until`) | 7 dni | Ogranicza czas obiegu bez kontaktu z emitentem |
-| `max_bundle_bytes` | 256 KiB | Ochrona przed paczkami nadmiernego rozmiaru |
-| `max_nodes` | 128 | jw. |
-| `max_certs_per_proof` | 8 | jw. |
-| `trust_max_age` | 7 dni | Wiek pakietu zaufania, po którym obniżamy przyjmowane kwoty |
-| `stale_trust_accept_max` | 50,00 OTC | Maksymalna płatność przyjmowana przy przestarzałym pakiecie |
+| `max_bundle_bytes` | 256 KiB | Limit techniczny: maksymalny rozmiar paczki płatności |
+| `max_nodes` | 128 | Limit techniczny: maksymalna liczba węzłów grafu dowodu |
+| `max_certs_per_proof` | 8 | Limit techniczny: maksymalna długość łańcucha certyfikatów atestacji |
+| `trust_max_age` | 7 dni | Wiek pakietu zaufania, po którym aplikacja pokazuje ostrzeżenie (bez blokady płatności) |
 
-Uczciwie: limity ograniczają wartość pojedynczej monety, posiadanie i czas obiegu, ale przy złamanym sprzęcie nie ograniczają liczby kopii. Kluczowe jest więc szybkie rozejście się odwołania (§12) oraz to, że każda kopia wygasa po `valid_until` i nie przejdzie dalej niż `max_depth`.
+**Brak wygasania i limitu przeskoków.** Środki nie wygasają, a liczba kolejnych przekazań offline nie jest ograniczona regułą protokołu. Świadomie akceptujemy zwiększone ryzyko strat w razie kompromitacji sprzętu na rzecz ciągłości działania w długotrwałym kryzysie. Przy złamanym sprzęcie limity ograniczają wartość pojedynczej monety i saldo portfela, ale nie liczbę kopii, ich zasięg ani czas obiegu; kluczowe jest więc szybkie rozejście się odwołania (§12).
+
+**Wpływ limitów technicznych na dalsze wydawanie.** Każde przekazanie dokłada do dowodu monety transakcję, ofertę i atestacje nowych kluczy (głównie łańcuchy certyfikatów). Po pewnej liczbie przekazań dowód przekroczy `max_nodes` lub `max_bundle_bytes` i uczciwy odbiorca go odrzuci — monetę trzeba wtedy odświeżyć online (§11). Faktyczna liczba możliwych przekazań zależy od rozmiaru atestacji i wymaga pomiaru. Rozrost historii jest otwartym problemem (§23); kandydaci na rozwiązanie: deduplikacja certyfikatów pośrednich w paczce, kompresja, podpisane przez emitenta punkty kontrolne historii.
 
 ---
 
@@ -814,7 +804,7 @@ Każdy komunikat jest związany z sesją. Wznowienie w nowej sesji wymaga podpis
 ## 16. Lokalna baza
 
 ```text
-coins(coin_id PK, origin_id, output_index, amount, owner_key_id, depth, valid_until, status)
+coins(coin_id PK, origin_id, output_index, amount, owner_key_id, proof_size, status)
 keys(key_id PK, alias UNIQUE, spki, attestation_hash, role, profile)
 wallet(wallet_id PK, alias UNIQUE, wallet_cert)
 proof_nodes(node_id PK, kind, canonical_body, witnesses)
@@ -845,7 +835,7 @@ Saldo dostępne to suma unikalnych własnych, zweryfikowanych UTXO bez blokady, 
 | Fałszywy certyfikat lub emulator | Walidacja korzenia, SPKI, challenge, profilu i listy modeli |
 | Programowy limit użycia | Odrzucenie bez `[405]` w hardwareEnforced |
 | Złamanie sprzętu jednego modelu | Po otrzymaniu obu gałęzi: konflikt jako dowód → kwarantanna, odwołanie modelu lub certyfikatu, blokada portfela; limity z §13. Nie cofa strat poniesionych offline |
-| Przestarzały pakiet zaufania | Rozsyłanie przy płatnościach; obniżony limit przyjęcia |
+| Przestarzały pakiet zaufania | Rozsyłanie przy płatnościach; ostrzeżenie w interfejsie; znane odwołania nadal obowiązują |
 | Podszycie się pod odbiorcę | Certyfikat portfela wystawiony przez emitenta, nazwa na ekranie, porównanie tokenu |
 | Przekaźnik radiowy (relay) / MITM | Porównanie tokenu na obu ekranach, oferta związana z sesją |
 | Replay | Deterministyczne identyfikatory, deduplikacja |
@@ -853,7 +843,7 @@ Saldo dostępne to suma unikalnych własnych, zweryfikowanych UTXO bez blokady, 
 | Root lub zmodyfikowany interfejs | Nie rozmnaża wartości przy spełnieniu założeń; może spalić lub ukraść środki właściciela |
 | Skompromitowany emitent lub korzeń atestacji | Brak pełnej ochrony |
 | Przerwanie transferu | Outbox, retry; ryzyko utraty podpisu |
-| Nadmierna historia, złośliwe kodowanie | Limity rozmiaru i głębokości, ścisły dekoder, testy z losowymi danymi |
+| Nadmierna historia, złośliwe kodowanie | Techniczne limity rozmiaru paczki i grafu, ścisły dekoder, testy z losowymi danymi |
 
 ---
 
@@ -906,7 +896,7 @@ Ekrany:
 | D1 | Sprzętowy klucz jednorazowy na każdą monetę (UTXO) | Jedyny dostępny dla aplikacji stan, którego rollback nie przywraca | Wymaga urządzeń z `[405]` w hardwareEnforced |
 | D2 | Otrzymane środki można wydać dalej offline | Odbiorca może zapłacić dalej bez sieci | Ryzyko rozejścia fałszywych monet przy złamaniu sprzętu → D3, D4 |
 | D3 | Warstwa rozliczenia z wykrywaniem konfliktów i odwołaniami | Druga linia obrony; wymóg obsługi synchronizacji i konfliktów | Serwer emitenta i panel emitenta |
-| D4 | Limity: wartość, posiadanie, głębokość, ważność | Ograniczenie skali i czasu trwania szkody | Monety wymagają okresowego odświeżenia online |
+| D4 | Konfigurowalne limity wartości monety i salda portfela; techniczne limity paczki i grafu | Ograniczenie skali szkody i rozmiaru danych | Moneta z dowodem przekraczającym limity techniczne wymaga odświeżenia online |
 | D5 | Certyfikaty portfeli i podpisane oferty | Zamknięty krąg zarejestrowanych uczestników, identyfikacja posiadacza przy konflikcie | Mniejsza prywatność: `wallet_id` widoczne w historii |
 | D6 | Lista dozwolonych modeli w atestacji | Flagi systemowe są niewiarygodne; trwałość zużycia trzeba testować per model | Nowe modele wymagają testu i aktualizacji pakietu zaufania |
 | D7 | Profil TEE dopuszczony obok StrongBox | Oba profile atestują `[405]` sprzętowo; StrongBox bywa wolniejszy | Polityka może zawęzić do StrongBox |
@@ -915,6 +905,7 @@ Ekrany:
 | D10 | Brak usług w tle; odwołania wędrują przy płatnościach | Oszczędność baterii, ograniczenia Androida | Odwołania docierają z opóźnieniem zależnym od ruchu |
 | D11 | Brak programowego fallbacku | Programowy limit nie chroni przed rollbackiem | Urządzenia bez wsparcia nie mogą uczestniczyć (poza siecią MOCK) |
 | D12 | Tylko Android w MVP | iOS nie udostępnia kluczy z limitem użyć; emulacja karty wymaga uprawnienia Apple | iOS w planach rozwoju (§23) |
+| D13 | Brak limitu przeskoków i wygasania środków; ostrzeżenie zamiast blokady przy przestarzałym pakiecie zaufania | Ciągłość działania w długotrwałym kryzysie | Świadomie zwiększone ryzyko strat przy kompromitacji sprzętu |
 
 ---
 
@@ -971,13 +962,13 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
   - *Gotowe, gdy:* ponowne wysłanie raportu nie zmienia stanu; dwa wydania tej samej monety tworzą konflikt z dowodem.
 - [ ] **Z3. Wykup i odświeżenie monet** (§11)
   - `RedeemBody`, `RefreshBody`, podpis kluczem monety, wykup jako wydanie w tym samym rejestrze, nowa emisja przy odświeżeniu.
-  - *Gotowe, gdy:* wykup monety wydanej wcześniej offline daje konflikt; odświeżenie zeruje głębokość.
+  - *Gotowe, gdy:* wykup monety wydanej wcześniej offline daje konflikt; odświeżenie skraca historię monety do nowej emisji; ponowienie odświeżenia zwraca tę samą emisję.
 - [ ] **Z4. Pakiet zaufania i `TRUST_SYNC`** (§12)
   - Struktura `TrustPackage`, podpis emitenta, monotoniczna wersja, wymiana w `HELLO`, przyjęcie tylko nowszej wersji.
   - *Gotowe, gdy:* odwołanie wydane przez serwer dociera offline do telefonu C przez płatność z telefonem B.
 - [ ] **Z5. Limity ryzyka w walidatorze** (§13, §9)
-  - `Policy`, `max_output_value`, `hold_max`, `max_depth`, `valid_until`, `trust_max_age`, `stale_trust_accept_max`, limity rozmiaru.
-  - *Gotowe, gdy:* testy odrzucają każde przekroczenie.
+  - `Policy`, `max_output_value`, `hold_max`, limity techniczne (`max_bundle_bytes`, `max_nodes`, `max_certs_per_proof`), ostrzeżenie po przekroczeniu `trust_max_age`.
+  - *Gotowe, gdy:* testy odrzucają każde przekroczenie limitów wartości, salda i limitów technicznych; przestarzały pakiet zaufania daje ostrzeżenie, ale nie blokuje płatności.
 - [ ] **Z6. Certyfikaty portfeli i podpisane oferty** (§5, §7, §8)
   - Rejestracja portfela, `WalletCert`, oferta podpisana kluczem portfela, `ACK` i `RESUME` podpisane kluczem portfela (nigdy kluczem monety).
   - *Gotowe, gdy:* płacący widzi nazwę odbiorcy z certyfikatu; oferta bez ważnego certyfikatu jest odrzucana.
@@ -1014,11 +1005,13 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
 - [ ] Restart i przywrócenie bazy nie przywracają zdolności wydania.
 - [ ] Odtworzenie keybloba i pełnego stanu przetestowane na urządzeniu testowym; sam backup aplikacji nie wystarcza do deklaracji pełnej ochrony przed rollbackiem.
 - [ ] Odrzucane są klucze programowe, sfałszowane łańcuchy, błędny challenge, modele spoza listy, odwołane certyfikaty i portfele.
-- [ ] Odrzucane są zmienione kwoty, powtórzone wejścia, przepełnienia, niepełny lub cykliczny DAG, brak podpisu, obca sieć, przekroczona głębokość, przeterminowana emisja, przekroczony limit posiadania.
+- [ ] Odrzucane są zmienione kwoty, powtórzone wejścia, przepełnienia, niepełny lub cykliczny DAG, brak podpisu, obca sieć, przekroczony limit wartości monety lub salda portfela, przekroczone limity techniczne paczki i grafu.
 - [ ] Replay nie zwiększa salda; ACK nie zużywa klucza monety.
 - [ ] Podział 100 na 30 + 70 i kolejny transfer offline działają.
 - [ ] Rozliczenie po odzyskaniu sieci jest idempotentne; wykup działa; konflikt w sieci MOCK jest wykrywany i skutkuje odwołaniem.
 - [ ] Nowszy pakiet zaufania przechodzi offline przy płatności.
+- [ ] Przestarzały pakiet zaufania wyświetla ostrzeżenie, ale nie blokuje płatności; odwołania z posiadanego pakietu nadal obowiązują.
+- [ ] Moneta bez limitu przeskoków i bez daty ważności przechodzi kolejne przekazania offline, dopóki jej dowód mieści się w limitach technicznych.
 - [ ] Awarie w każdym stanie dają przewidywalne zachowanie; UNCERTAIN jest raportowany.
 - [ ] Brak podpisu emitenta uniemożliwia utworzenie ważnej wartości.
 - [ ] Nieudana kwalifikacja urządzenia wyłącza tryb bezpieczny; MOCK ma oddzielny `network_id`.
@@ -1034,7 +1027,7 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
 | Generowanie atestacji offline (RKP) | Do przetestowania seriami w trybie samolotowym |
 | Pojemność bezpiecznej pamięci na niewykorzystane klucze | Do zmierzenia |
 | Atomowe zużycie klucza i zapis podpisu | Brak gwarancji publicznego API |
-| Rozrost DAG | Ograniczony `max_depth` i odświeżaniem |
+| Rozrost historii (DAG) | Brak limitu przeskoków; dalsze wydawanie ograniczają limity techniczne (§13). Do rozwiązania: deduplikacja certyfikatów, kompresja, punkty kontrolne; do zmierzenia: liczba przekazań mieszcząca się w limitach |
 | Prywatność | Jawny DAG ujawnia kwoty i `wallet_id`; anonimowość poza zakresem |
 | Emisja i wymienialność | Testowy emitent; prawdziwe środki poza zakresem |
 | Formalna weryfikacja | Niezrealizowana; zalecane TLA+/PlusCal i niezależny audyt |
