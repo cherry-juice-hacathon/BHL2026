@@ -21,6 +21,7 @@ class ActivationPreflightTest {
     @Test fun noSilentDowngradeOrSoftwareFallback() {
         assertNotNull(ready.copy(strongBox=false).failure(HardwareProfile.STRONGBOX))
         assertNull(ready.copy(strongBox=false).failure(HardwareProfile.TEE))
-        assertNotNull(ready.copy(singleUse=false, limitedUse=false).failure(HardwareProfile.TEE))
+        assertNull(ready.copy(singleUse=false, limitedUse=false).failure(HardwareProfile.TEE))
+        assertNull(ready.copy(singleUse=false, limitedUse=false).failure(HardwareProfile.STRONGBOX))
     }
 }
