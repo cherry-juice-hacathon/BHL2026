@@ -617,8 +617,10 @@ class WalletRepository internal constructor(
         require(intent.kind==kind && intent.coinId==coinId && intent.signature!=null)
         if(intent.state in setOf("SETTLED","BLOCKED")) {
             val old=d.one("SELECT result FROM settlement_queue WHERE id=?",id.hex()){it.getBlob(0)}
-            // Original final result is immutable; subsequent reports may return a new signed envelope.
+            // The entry is immutable even if a later signed envelope contains newer trust.
             require((intent.state=="BLOCKED")==blocked && old!=null)
+            fun entry(raw:ByteArray)=decode(raw)[0].dict()[4].array().map{it.dict()}.single{it[0].bytesValue()==id}
+            require(entry(old)==entry(authenticatedResult)) { "Conflicting issuer result" }
             return@write
         }
         require(intent.state=="SIGNED_PENDING")

@@ -19,7 +19,8 @@ class SettlementClient(context:Context,private val runtime:WalletRuntime,private
     private val keys=WalletKeyStore(context)
     private val file=android.util.AtomicFile(File(context.filesDir,"otc-report-"+runtime.identity.walletId.hex()))
     suspend fun upload():Bytes=withContext(Dispatchers.IO) {
-        val data=if(file.baseFile.exists())file.readFully() else {
+        val existing=try { file.readFully() } catch(_:java.io.FileNotFoundException) { null }
+        val data=existing ?: run {
             val builder=ProofBuilder()
             runtime.wallet.settlementProofs().forEach { builder.merge(it) }
             val pending=runtime.wallet.onlineIntents().filter{it.state=="SIGNED_PENDING"}
@@ -69,7 +70,12 @@ class SettlementClient(context:Context,private val runtime:WalletRuntime,private
             require(entry[2].bytesValue()==coin && entry[3].uintValue() in setOf(1uL,2uL))
         }
         val trustBytes=body[5].bytesValue().copy()
-        if(trustBytes.isNotEmpty())runtime.trust.accept(trustBytes)
+        if(trustBytes.isNotEmpty()) {
+            val current=runtime.trust.current()
+            val candidate=TrustVerifier(runtime.config).verify(trustBytes,current.maxTrustBytes)
+            if(candidate.snapshot.version>=current.snapshot.version)runtime.trust.accept(trustBytes)
+            // Old signed results cannot roll back current trust; process against latest policy.
+        }
         entries.forEach { entry ->
             val key=entry[0].bytesValue();val (kind,coin)=expected.getValue(key)
             val blocked=entry[3].uintValue()==2uL
