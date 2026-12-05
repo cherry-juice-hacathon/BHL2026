@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Base64
 import pl.cherryjuice.otc.attestation.HardwareProfile
 import pl.cherryjuice.otc.attestation.AttestationVerifier
+import pl.cherryjuice.otc.attestation.UsageLimitException
+import pl.cherryjuice.otc.attestation.UsageLimitEvidence
 import pl.cherryjuice.otc.crypto.KeystoreManager
 import java.security.KeyStore
 import pl.cherryjuice.otc.crypto.WalletKeyStore
@@ -79,11 +81,24 @@ class LocalSetup(context:Context) {
             "Incomplete stored wallet certificate; refusing to change its profile"
         }
         val manager=KeystoreManager(app,AttestationVerifier(verified.snapshot.attestationPolicy))
+        val failures=linkedMapOf<HardwareProfile,String>()
+        var missingLimit=false
         val selected=HardwareProfile.strongestPassing { profile ->
-            val disposable=manager.generateCoinKey(ProtocolIds.nonce().copy(),profile)
-            // This key is never published, funded or signed with.
-            KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(disposable.alias) }
-        } ?: error("Telefon niezgodny z zasadami bezpieczeństwa emitenta")
+            try {
+                val disposable=manager.generateCoinKey(ProtocolIds.nonce().copy(),profile)
+                // Never published, funded or signed with.
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(disposable.alias) }
+            } catch(e:Exception) {
+                if(e is java.util.concurrent.CancellationException)throw e
+                if(e is UsageLimitException && e.evidence==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
+                    missingLimit=true
+                failures[profile]=if(e is UsageLimitException)e.evidence.name else e.javaClass.simpleName
+                throw e
+            }
+        }
+        check(prefs.edit().putString("issuer_profile_check",failures.entries.joinToString(";"){it.key.name+":"+it.value}).commit())
+        if(selected==null)error(if(missingLimit)"Brak wymaganego pola w atestacji emitenta"
+            else "Telefon niezgodny z zasadami bezpieczeństwa emitenta")
         // The profile can change only before initial wallet activation. Existing wallets are never
         // switched to a weaker profile or have their coins/aliases regenerated.
         check(prefs.edit().putString("profile",selected.name).putString("cert",enc(encode(cert)))
