@@ -36,9 +36,10 @@ class AttestationVerifierTest {
     private fun i(value: Int) = ASN1Integer(value.toLong())
     private fun tag(id: Int, value: ASN1Encodable) = DERTaggedObject(true, id, value)
     private fun fixture(hardwareLimit: Boolean = true, expired: Boolean = false,
-                        level: Int = 1, locked: Boolean = true, serial: Long = 2): KeyAttestation {
+                        level: Int = 1, locked: Boolean = true, serial: Long = 2,
+                        omitLimit: Boolean = false): KeyAttestation {
         val leafKey = pair()
-        val sw = if (hardwareLimit) emptyArray<ASN1Encodable>() else arrayOf<ASN1Encodable>(tag(405,i(1)))
+        val sw = if (hardwareLimit || omitLimit) emptyArray<ASN1Encodable>() else arrayOf<ASN1Encodable>(tag(405,i(1)))
         val hw = mutableListOf<ASN1Encodable>(
             tag(1, DERSet(i(2))), tag(2,i(3)), tag(3,i(256)), tag(5,DERSet(i(4))),
             tag(10,i(1)), tag(702,i(0)), tag(704, DERSequence(arrayOf<ASN1Encodable>(
@@ -46,7 +47,7 @@ class AttestationVerifierTest {
                 ASN1Enumerated(0), DEROctetString(ByteArray(32))))),
             tag(706,i(202601)), tag(710,DEROctetString("test-brand".toByteArray())),
             tag(717,DEROctetString("test-model".toByteArray())))
-        if (hardwareLimit) hw.add(tag(405,i(1)))
+        if (hardwareLimit && !omitLimit) hw.add(tag(405,i(1)))
         val description = DERSequence(arrayOf<ASN1Encodable>(i(300), ASN1Enumerated(level),
             i(300), ASN1Enumerated(level), DEROctetString(challenge), DEROctetString(ByteArray(0)),
             DERSequence(sw), DERSequence(hw.toTypedArray())))
@@ -78,6 +79,17 @@ class AttestationVerifierTest {
         reject { verifier().verify(fixture(hardwareLimit = false), challenge, ProofAge.NEW_KEY, now) }
         reject { verifier().verify(fixture(level = 0), challenge, ProofAge.NEW_KEY, now) }
         reject { verifier().verify(fixture(locked = false), challenge, ProofAge.NEW_KEY, now) }
+    }
+
+    @Test fun missingLimitStillFailsPinnedIssuerVerification() {
+        for (age in ProofAge.entries) {
+            try {
+                verifier().verify(fixture(omitLimit = true), challenge, age, now)
+                fail("Issuer must reject absent hardware evidence in every mode")
+            } catch (e: UsageLimitException) {
+                assertEquals(UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED, e.evidence)
+            }
+        }
     }
 
     @Test fun historicalRulesAndRevocation() {
