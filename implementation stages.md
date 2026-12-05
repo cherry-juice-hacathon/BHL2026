@@ -60,7 +60,7 @@ Backend: NestJS, health, protocol and crypto foundation; issuer registration, is
 
 ## Verification and blockers
 
-- Container build and GHCR publication are pending CI verification in `ci/backend-docker`; no deployment performed. Backend currently lacks a committed npm lockfile, so dependency resolution is not fully reproducible.
+- Container CI in PR #20 initially failed because the slim build image lacked the OpenSSL CLI required by six settlement tests (run 47579490135); the Dockerfile now installs it in the build stage only. Repeat container build and GHCR publication verification pending; no deployment performed. Backend currently lacks a committed npm lockfile, so dependency resolution is not fully reproducible.
 
 - Backend build and all 9 tests pass locally. Android build, JVM tests and 3 device instrumentation tests pass on Samsung SM-S911B / Android 16 after pinning Nearby 19.3.0 for the Kotlin 2.0.21 toolchain.
 - No model has completed full hardware qualification according to §6.2. Test authentication, single-use, concurrent signing, restart, keyblob rollback and offline provisioning on actual devices.
