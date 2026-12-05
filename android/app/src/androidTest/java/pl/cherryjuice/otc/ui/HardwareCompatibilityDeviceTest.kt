@@ -24,7 +24,7 @@ class HardwareCompatibilityDeviceTest {
             InstrumentationRegistry.getArguments().getString("otcHardwareProbe")=="true")
         assumeTrue(Build.MODEL.equals("SM-S911B",ignoreCase=true))
         val context=instrumentation.targetContext
-        check(context.getSystemService(KeyguardManager::class.java).isDeviceSecure)
+        check(requireNotNull(context.getSystemService(KeyguardManager::class.java)).isDeviceSecure)
         val activity=instrumentation.startActivitySync(Intent(context,WalletActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as WalletActivity
         try {
