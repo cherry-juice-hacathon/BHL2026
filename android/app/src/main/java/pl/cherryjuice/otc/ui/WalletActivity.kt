@@ -503,9 +503,9 @@ class WalletActivity:Activity() {
         minimumHeight=dp(48);setOnCheckedChangeListener { _,v->changed(v) }
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
     }
-    private fun requireActivation(profile:HardwareProfile) {
+    private suspend fun requireActivation(profile:HardwareProfile) {
         val preflight=ActivationPreflight(online(),secure(),singleUse(),limitedUse(),strongBox())
-        preflight.failure(profile)?.let { throw IllegalArgumentException(it) }
+        withContext(Dispatchers.IO){preflight.probe(profile)}
     }
     private fun renderSetup(c:SetupConfig?,message:String) {
         if(c!=null) {
@@ -562,11 +562,11 @@ class WalletActivity:Activity() {
                 check("StrongBox",strongBox(),card)
                 check("Flaga klucza jednorazowego",singleUse(),card)
                 check("Flaga kluczy z limitem użyć",limitedUse(),card)
-                text("Flagi systemowe nie są dowodem sprzętowego wymuszenia limitu. Atestacja i kwalifikacja nadal są wymagane.",18f,muted,card)
+                text("Flagi są informacyjne. Przed aktywacją wygenerujemy jednorazowy klucz testowy, sprawdzimy jego profil, autoryzację i atestację. Nie jest to pełna kwalifikacja urządzenia.",18f,muted,card)
                 text("Wybierz jawnie profil eksperymentalny",18f,bold=true)
                 val group=RadioGroup(this).apply {orientation=RadioGroup.VERTICAL}
                 HardwareProfile.entries.forEach { profile->
-                    val supported=hardwareHint()&&(profile!=HardwareProfile.STRONGBOX||strongBox())
+                    val supported=profile!=HardwareProfile.STRONGBOX||strongBox()
                     group.addView(RadioButton(this).apply {
                         id=View.generateViewId()
                         text=profile.name+if(!supported)" — niedostępny" else ""
@@ -578,9 +578,9 @@ class WalletActivity:Activity() {
                 }
                 root.addView(group)
                 checkBox("Rozumiem, że profil jest eksperymentalny i portfel używa wyłącznie OTC-TEST.",experimentalAccepted){experimentalAccepted=it}
-                if(!hardwareHint())text("Brak lokalnej flagi sprzętowego limitu użyć. Nie można aktywować portfela płatniczego na tym urządzeniu.",18f,amber)
+                if(!hardwareHint())text("Brak flag limitu użyć nie wyklucza telefonu. Rzeczywisty klucz testowy sprawdzimy przed rejestracją.",18f,amber)
                 button("Kontynuuj") {
-                    if(!hardwareHint()||profileChoice==null||!experimentalAccepted||
+                    if(profileChoice==null||!experimentalAccepted||
                         (profileChoice==HardwareProfile.STRONGBOX&&!strongBox()))
                         status.text="Wybierz dostępny profil i zaakceptuj tryb eksperymentalny."
                     else goStep(Step.PROFILE)
@@ -626,6 +626,7 @@ class WalletActivity:Activity() {
                 button("Aktywuj portfel") {
                     launchAction("Rejestrowanie portfela…") {
                         val profile=requireNotNull(profileChoice){"Wybierz profil urządzenia"}
+                        status.text="Sprawdzanie klucza testowego "+profile.name+"…"
                         requireActivation(profile)
                         require(securityAccepted&&experimentalAccepted){"Wymagana akceptacja ostrzeżeń"}
                         val net=draftNetwork.trim();require(net.matches(Regex("[0-9a-fA-F]{64}"))){"Niepoprawny network_id"}
@@ -637,6 +638,7 @@ class WalletActivity:Activity() {
                         runtime=setup.register();justRegistered=true;"Portfel zarejestrowany"
                     }
                 }
+                button("Zmień profil sprzętowy",true){goStep(Step.HARDWARE)}
                 button("Wróć",true){goStep(Step.SECURITY)}
             }
         }
