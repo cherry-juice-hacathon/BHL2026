@@ -8,6 +8,7 @@ class TrustStore internal constructor(private val db:WalletDatabase,private val 
     private fun load(d:SQLiteDatabase):VerifiedTrust?=d.one("SELECT package FROM trust_state WHERE id=1") {
         verifier.verify(it.getBlob(0),1024*1024)
     }
+    fun initialized():Boolean=db.write { d -> load(d)!=null }
     fun current():VerifiedTrust=db.write { d -> requireNotNull(load(d)) { "Trust not initialized" } }
     fun accept(encoded:ByteArray):Boolean=db.write { d ->
         val old=load(d)

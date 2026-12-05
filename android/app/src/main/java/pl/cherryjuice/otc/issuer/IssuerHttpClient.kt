@@ -35,8 +35,7 @@ class IssuerHttpClient(base:String) {
             result
         } finally { c.disconnect() }
     }
-    suspend fun registrationChallenge(spki:Bytes,pseudonym:String):ByteArray=
-        call("v1/wallet/challenge",CborCodec.encode(record(Cbor.Bstr(spki),Cbor.Text(pseudonym))))
+    suspend fun registrationChallenge(request:Cbor.Dict):ByteArray=call("v1/wallet/challenge",CborCodec.encode(request))
     suspend fun register(request:Cbor.Dict):ByteArray=call("v1/wallet/register",CborCodec.encode(request))
     suspend fun mintChallenge(request:Cbor.Dict):ByteArray=call("v1/mint/challenge",CborCodec.encode(request))
     suspend fun mint(request:Cbor.Dict):ByteArray=call("v1/mint",CborCodec.encode(request))

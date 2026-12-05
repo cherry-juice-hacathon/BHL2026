@@ -15,6 +15,7 @@ data class WalletKey(val alias: String, val spki: ByteArray)
 
 /** No private key leaves AndroidKeyStore. A profile is selected explicitly; no silent fallback. */
 class KeystoreManager(context: Context, private val verifier: AttestationVerifier) {
+    private val walletKeys=WalletKeyStore(context)
     private val keyguard = requireNotNull(context.getSystemService(KeyguardManager::class.java))
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
@@ -57,26 +58,8 @@ class KeystoreManager(context: Context, private val verifier: AttestationVerifie
     }
 
     /** Persist the returned alias once at registration; do not generate on every launch. */
-    fun generateWalletKey(): WalletKey {
-        check(keyguard.isDeviceSecure)
-        val alias = "otc-wallet-" + UUID.randomUUID()
-        val pair = KeyPairGenerator.getInstance("EC", "AndroidKeyStore").apply {
-            initialize(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256).build())
-        }.generateKeyPair()
-        return WalletKey(alias, pair.public.encoded)
-    }
-
-    fun signWalletMessage(alias: String, canonicalMessage: ByteArray): ByteArray {
-        require(alias.startsWith("otc-wallet-"))
-        val key = store().getKey(alias, null) as PrivateKey
-        return Ecdsa.normalize(Signature.getInstance("SHA256withECDSA").run {
-            initSign(key)
-            update(canonicalMessage)
-            sign()
-        })
-    }
+    fun generateWalletKey():WalletKey=walletKeys.generate()
+    fun signWalletMessage(alias:String,canonicalMessage:ByteArray):ByteArray=walletKeys.sign(alias,canonicalMessage)
 
     internal fun beginCoinSignature(alias: String): Signature {
         require(alias.startsWith("otc-coin-"))

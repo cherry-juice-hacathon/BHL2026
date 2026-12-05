@@ -68,6 +68,16 @@ class WalletRepository internal constructor(
     fun select(amount:ULong):CoinSelection?=db.write { d -> val t=trust(); CoinSelector.select(available(d,t),amount,policy(t).maxInputs) }
     fun proofFor(coinId:Bytes):ByteArray?=db.write { d -> d.one("SELECT proof FROM coins WHERE id=?",coinId.hex()) { it.getBlob(0) } }
 
+    /** Includes outgoing no-change transactions, not just locally-held outputs. */
+    fun settlementProofs():List<ByteArray> = db.write { d ->
+        val result=mutableListOf<ByteArray>()
+        d.rows("SELECT proof FROM coins") { result.add(it.getBlob(0)) }
+        d.rows("SELECT t.bundle,o.signed_tx FROM outbox o JOIN transfers t ON t.id=o.tx_id") {
+            result.add(historyWithTransaction(it.getBlob(0),it.getBlob(1)))
+        }
+        result
+    }
+
     private fun insertCoin(d:SQLiteDatabase,coin:Coin,alias:String,proof:ByteArray,ancestors:Set<Bytes>) {
         require(coin.output.ownerWalletId==walletId && proof.size in 1..STORAGE_MAX_BYTES)
         requireLocalKey(alias,coin.output.ownerSpki)
