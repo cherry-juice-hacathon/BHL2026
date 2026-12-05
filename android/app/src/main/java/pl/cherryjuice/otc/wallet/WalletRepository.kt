@@ -113,6 +113,7 @@ class WalletRepository internal constructor(
         require(d.one("SELECT 1 FROM spends WHERE coin_id=?",coinId.hex()) { true }!=true)
         require(ProtocolSchema.checkedSum(listOf(held(d),reserved(d,null),coin.output.amount))<=p.holdMax)
         insertCoin(d,coin,alias,bundle,graph.coins.keys+graph.inputIds)
+        d.insertRow("payment_history_time","tx_id" to coinId.hex(),"direction" to "ISSUE","created_at" to System.currentTimeMillis())
         true
     }
 
@@ -322,6 +323,11 @@ class WalletRepository internal constructor(
         d.rows("SELECT p.tx_id,p.amount FROM prepared p LEFT JOIN inbox i ON i.tx_id=p.tx_id WHERE i.tx_id IS NULL ORDER BY p.tx_id") { c ->
             result.add(IncomingRecovery(c.getString(0).idBytes(),c.getString(1).toULong(),false))
         }
+        // A retained bound offer can recover a missing prepared record, without allowing an arbitrary tx.
+        d.rows("SELECT o.bound_tx,o.expected FROM offers o LEFT JOIN prepared p ON p.tx_id=o.bound_tx LEFT JOIN inbox i ON i.tx_id=o.bound_tx WHERE o.bound_tx IS NOT NULL AND p.tx_id IS NULL AND i.tx_id IS NULL") { c ->
+            val expected=expectedFrom(c.getBlob(1))
+            result.add(IncomingRecovery(c.getString(0).idBytes(),expected.localOfferBody[3].uintValue(),false))
+        }
         // Already accepted payments may still need a retransmitted ACK. Not pending credits.
         d.rows("SELECT i.tx_id,c.amount FROM inbox i JOIN coins c ON c.id=i.coin_id ORDER BY i.tx_id") { c ->
             result.add(IncomingRecovery(c.getString(0).idBytes(),c.getString(1).toULong(),true))
@@ -331,7 +337,7 @@ class WalletRepository internal constructor(
 
     /** Local transaction journal, not a reconstruction from the current UTXO balance. */
     data class PaymentHistoryRow(val txId:Bytes,val amount:ULong,val incoming:Boolean,val state:String,
-                                 val peer:String,val recordedAt:Long?)
+                                 val peer:String,val recordedAt:Long?,val kind:String="PAYMENT")
 
     fun paymentHistory():List<PaymentHistoryRow> = db.write { d ->
         val result=mutableListOf<PaymentHistoryRow>()
@@ -343,6 +349,20 @@ class WalletRepository internal constructor(
             result.add(PaymentHistoryRow(c.getString(0).idBytes(),c.getString(1).toULong(),true,
                 if(c.getString(2)=="QUARANTINED")"QUARANTINED" else "ACCEPTED",c.getString(3),
                 if(c.isNull(4))null else c.getLong(4)))
+        }
+        // New emissions are timestamped on import; old ISSUE coins can be identified from their own persisted origin.
+        d.rows("SELECT c.id,c.origin,c.amount,c.proof,c.state,h.created_at FROM coins c LEFT JOIN payment_history_time h ON h.tx_id=c.id AND h.direction='ISSUE'") { c ->
+            val issued=runCatching {
+                val mint=decode(c.getBlob(3))[0].dict().values[b(c.getString(1).idBytes())]
+                mint!=null && Mint.fromCbor(mint,structuralLimits).body.kind==MintKind.ISSUE
+            }.getOrDefault(false)
+            if(issued)result.add(PaymentHistoryRow(c.getString(0).idBytes(),c.getString(2).toULong(),true,
+                if(c.getString(4)=="QUARANTINED")"QUARANTINED" else "ACCEPTED","Emitent",
+                if(c.isNull(5))null else c.getLong(5),"ISSUE"))
+        }
+        d.rows("SELECT q.id,q.kind,q.state,c.amount,h.created_at FROM settlement_queue q JOIN coins c ON c.id=q.coin_id LEFT JOIN payment_history_time h ON h.tx_id=q.id AND h.direction=q.kind") { c ->
+            result.add(PaymentHistoryRow(c.getString(0).idBytes(),c.getString(3).toULong(),false,
+                c.getString(2),"Emitent",if(c.isNull(4))null else c.getLong(4),c.getString(1)))
         }
         result.sortedWith(compareByDescending<PaymentHistoryRow>{it.recordedAt?:Long.MIN_VALUE}.thenBy{it.txId.hex()})
     }
