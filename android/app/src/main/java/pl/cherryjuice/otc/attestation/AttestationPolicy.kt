@@ -4,7 +4,7 @@ import java.math.BigInteger
 import java.security.cert.X509Certificate
 
 enum class HardwareProfile(val securityLevel: Int) { TEE(1), STRONGBOX(2) }
-enum class ProofAge { NEW_KEY, HISTORICAL }
+enum class ProofAge { NEW_KEY, HISTORICAL, READY_VALIDATED }
 
 data class ModelProfile(val brand: String, val model: String, val profile: HardwareProfile)
 data class ModelRule(val identity: ModelProfile, val newKeys: Boolean, val qualified: Boolean)
