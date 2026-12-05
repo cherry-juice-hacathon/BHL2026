@@ -22,6 +22,18 @@ The tracker describes code present in this revision, including the current PR. *
 
 **Next Android stage:** A5 — Nearby Connections transport. A4 integration and testing remain open; A6 will connect the wallet journal and actual signer to authenticated transport. Backend issuer API and signed trust store can proceed in parallel.
 
+## Backend implementation order
+
+| Stage | Status | Implemented | To implement |
+|---|---|---|---|
+| B0. NestJS | Partial | Health endpoint | CI, deployment configuration |
+| B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Execute tests and Android interoperability |
+| B2. Issuer | Not started | — | Durable database, trust, attestation, registration and mint |
+| B3. Settlement | Not started | — | DAG evidence, conflict ledger, quarantine, redeem/refresh, upload |
+| B4. Dashboard API and demo | Not started | — | Admin API, audit view, isolated MOCK, CI |
+
+**Next backend stage:** B2 — issuer.
+
 ## Specification tasks (all project components)
 
 | ID | Priority | Scope | Status | Implemented | To implement |
@@ -29,7 +41,7 @@ The tracker describes code present in this revision, including the current PR. *
 | Z1 | P0 | Documentation | Partial | Specification v0.2 and tracker | Complete README and hardware placeholders |
 | Z2 | P0 | Hardware qualification | Partial | Diagnostic app and experimental observations in §6.2 | Full per-model/profile qualification and physical tests |
 | Z3 | P0 | Single-use keys and attestation | Partial | A1 crypto and attestation code | Build, tests, real device acceptance |
-| Z4 | P0 | Deterministic CBOR | Partial | Android codec, schema, starter vectors | TypeScript codec, complete common vectors and interoperability |
+| Z4 | P0 | Deterministic CBOR | Partial | Android and TypeScript codecs, schemas and shared vectors | Complete vectors, test execution and interoperability |
 | Z5 | P0 | Wallets, issuance and offers | Partial | Models, verification, local mint import and offer persistence | Issuer registration/mint endpoints, wallet cert persistence, end-to-end issuance |
 | Z6 | P0 | DAG, limits and bindings | Partial | ProofVerifier, local acceptance and conflict persistence | Full fixture coverage, authenticated trust, end-to-end tests, exportable evidence |
 | Z7 | P0 | Multi-input payment and change without ACK | Partial | Models, selection, per-input durable signatures, atomic outbox/change path | Actual CoinSigner orchestration, proof builder, end-to-end payment |
@@ -43,7 +55,7 @@ The tracker describes code present in this revision, including the current PR. *
 | Z15 | P1 | Separate MOCK network | Not started | — | Isolated test network with demonstrable conflicting spends; synthetic test keys do not count |
 | Z16 | P1 | Wallet interface | Not started | Diagnostic UI only | User-facing payment screens |
 
-Backend baseline: NestJS and `GET /health`; issuer, settlement server and dashboard not identified in this revision. P2 items remain in §21.1; track them here when work begins.
+Backend: NestJS, health, protocol and crypto foundation; issuer/settlement/dashboard pending. P2 items remain in §21.1; track them here when work begins.
 
 ## Verification and blockers
 
