@@ -25,3 +25,5 @@ The PNG exports above are original inspiration, not the current screen implement
 ### Hardware compatibility screen
 
 Automatically run the real local single-use key check and show only a progress state, then “Telefon zgodny” with Continue or “Telefon niezgodny” with Retry. A missing secure lock offers the system lock setup action. No profile selector, hardware flags, experimental consent or diagnostics actions are exposed in onboarding, settings or error views. StrongBox is preferred automatically; TEE must pass independently, and registration also checks the authenticated issuer policy. Original mockups are reference material.
+
+When a local authenticated key-exhaustion test succeeds but the usage-limit attestation field is missing, display “Telefon zgodny” with a concise note that the issuer will check qualification at activation. A system PIN/biometric prompt authorizes the disposable test only. Cancellation is a retry state, not an incompatible result. If the issuer requires the missing attestation field, activation fails with the explicit issuer message. No profile selectors or diagnostics are reintroduced.
