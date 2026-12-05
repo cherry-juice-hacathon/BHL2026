@@ -82,6 +82,7 @@ class WalletRepository internal constructor(
         d.rows("SELECT t.bundle,o.signed_tx FROM outbox o JOIN transfers t ON t.id=o.tx_id") {
             result.add(historyWithTransaction(it.getBlob(0),it.getBlob(1)))
         }
+        d.rows("SELECT bundle FROM conflict_packages") { result.add(it.getBlob(0)) }
         result
     }
 
@@ -163,7 +164,12 @@ class WalletRepository internal constructor(
         }
     }
     /** Conflict rows commit independently of rejection: no exception is thrown after insertion. */
-    private fun conflicts(d:SQLiteDatabase,evidence:List<SpendConflict>) {
+    private fun conflicts(d:SQLiteDatabase,evidence:List<SpendConflict>,bundle:ByteArray?=null) {
+        if(bundle!=null) {
+            require(bundle.size in 1..STORAGE_MAX_BYTES)
+            val hash=Bytes.of(Ecdsa.sha256(bundle))
+            d.insertWithOnConflict("conflict_packages",null,values("hash" to hash.hex(),"bundle" to bundle),SQLiteDatabase.CONFLICT_IGNORE)
+        }
         evidence.forEach { c ->
             val (a,z)=listOf(c.first,c.second).sortedBy { it.txId }
             require(a.coinId==z.coinId && a.txId!=z.txId)
@@ -202,14 +208,14 @@ class WalletRepository internal constructor(
         val body=txBody(bodyBytes); val id=ProtocolIds.txId(body,structuralLimits); val o=offer(d,body.offerId)
         val t=trust(); policy(t)
         val graph=try { verifier.prepare(bundle,bodyBytes,o.expected,t) }
-            catch(c:GraphConflict) { conflicts(d,c.conflicts); return@write null }
+            catch(c:GraphConflict) { conflicts(d,c.conflicts,bundle); return@write null }
         val existing=d.one("SELECT body,bundle,ready FROM prepared WHERE tx_id=?",id.hex()) {
             Triple(it.getBlob(0),it.getBlob(1),it.getBlob(2)) }
         if(existing!=null) require(existing.first.contentEquals(bodyBytes) && existing.second.contentEquals(bundle))
         val size=fullEnvelopeUpperBound
         require(size.toLong()>=minimumFinalBytes(bundle,body,o.expected)) { "Incomplete full envelope bound" }
         when(val result=acceptance(d,graph,t,o,size)) {
-            is AcceptanceResult.Conflict -> { conflicts(d,result.evidence); return@write null }
+            is AcceptanceResult.Conflict -> { conflicts(d,result.evidence,bundle); return@write null }
             is AcceptanceResult.Rejected -> return@write null
             AcceptanceResult.Allowed -> Unit
         }
@@ -243,10 +249,10 @@ class WalletRepository internal constructor(
         require(encode(transaction.body.toCbor(structuralLimits)).contentEquals(prepared.first))
         val t=trust(); policy(t)
         val graph=try { verifier.finalizePayment(prepared.second,signed,prepared.third,o.expected,t) }
-            catch(c:GraphConflict) { conflicts(d,c.conflicts); return@write ReceiveResult.Conflict(c.conflicts.size) }
+            catch(c:GraphConflict) { conflicts(d,c.conflicts,historyWithTransaction(prepared.second,signed)); return@write ReceiveResult.Conflict(c.conflicts.size) }
         when(val result=acceptance(d,graph,t,o,fullEnvelopeBytes)) {
             is AcceptanceResult.Rejected -> return@write ReceiveResult.Rejected(result.reason)
-            is AcceptanceResult.Conflict -> { conflicts(d,result.evidence); return@write ReceiveResult.Conflict(result.evidence.size) }
+            is AcceptanceResult.Conflict -> { conflicts(d,result.evidence,historyWithTransaction(prepared.second,signed)); return@write ReceiveResult.Conflict(result.evidence.size) }
             AcceptanceResult.Allowed -> Unit
         }
         val coin=graph.receiverCoin!!
@@ -276,10 +282,10 @@ class WalletRepository internal constructor(
         } else {
             val t=trust();policy(t)
             val graph=try { verifier.finalizePayment(bundle,signed,ready,o.expected,t) }
-                catch(c:GraphConflict) { conflicts(d,c.conflicts);return@write ReceiveResult.Conflict(c.conflicts.size) }
+                catch(c:GraphConflict) { conflicts(d,c.conflicts,historyWithTransaction(bundle,signed));return@write ReceiveResult.Conflict(c.conflicts.size) }
             when(val result=acceptance(d,graph,t,o,fullEnvelopeBytes)) {
                 is AcceptanceResult.Rejected -> return@write ReceiveResult.Rejected(result.reason)
-                is AcceptanceResult.Conflict -> { conflicts(d,result.evidence);return@write ReceiveResult.Conflict(result.evidence.size) }
+                is AcceptanceResult.Conflict -> { conflicts(d,result.evidence,historyWithTransaction(bundle,signed));return@write ReceiveResult.Conflict(result.evidence.size) }
                 AcceptanceResult.Allowed -> Unit
             }
             d.insertRow("prepared","tx_id" to id.hex(),"offer_id" to transaction.body.offerId.hex(),
@@ -360,6 +366,28 @@ class WalletRepository internal constructor(
         }
         id
     }
+    /** Existing immutable intents only; uncertain and lost inputs are never re-signed. */
+    fun resumableTransfers():List<SigningPlan> = db.write { d ->
+        val result=mutableListOf<SigningPlan>()
+        d.rows("SELECT id,body,bundle,peer FROM transfers WHERE state IN ('PREPARED','SIGNING') ORDER BY id") { row ->
+            val id=row.getString(0).idBytes()
+            val body=txBody(row.getBlob(1))
+            val peer=row.getString(3).idBytes()
+            val cert=decode(row.getBlob(2))[6].dict().values.getValue(b(peer)).dict()
+            val inputs=mutableListOf<Bytes>()
+            var valid=true
+            d.rows("SELECT coin_id,state FROM transfer_inputs WHERE tx_id=? ORDER BY coin_id",id.hex()) { c ->
+                when(c.getString(1)) {
+                    "PREPARED"->inputs.add(c.getString(0).idBytes())
+                    "SIGNATURE_SAVED"->Unit
+                    else->valid=false
+                }
+            }
+            if(valid)result.add(SigningPlan(id,body.outputs.first().amount,cert[4].textValue(),inputs))
+        }
+        result
+    }
+
     /** No new hardware operation until this durable transition has committed. */
     fun beginSigning(txId:Bytes,coinId:Bytes):SigningTicket=db.write { d ->
         val t=trust(); policy(t)
@@ -369,10 +397,10 @@ class WalletRepository internal constructor(
         val transfer=d.one("SELECT peer,state FROM transfers WHERE id=?",txId.hex()) { it.getString(0).idBytes() to it.getString(1) }
             ?: error("Unknown transfer")
         require(transfer.first !in t.revokedWallets && transfer.second in setOf("PREPARED","SIGNING"))
-        val prepared=d.one("SELECT body,bundle,expected FROM transfers WHERE id=?",txId.hex()) {
-            Triple(it.getBlob(0),it.getBlob(1),it.getBlob(2))
+        val prepared=d.one("SELECT body,bundle,expected,ready FROM transfers WHERE id=?",txId.hex()) {
+            listOf(it.getBlob(0),it.getBlob(1),it.getBlob(2),it.getBlob(3))
         } ?: error("Missing immutable intent")
-        val graph=verifier.prepare(prepared.second,prepared.first,expectedFrom(prepared.third),t)
+        val graph=verifier.verifyPreparedIntent(prepared[1],prepared[0],prepared[3],expectedFrom(prepared[2]),t)
         require(graph.txId==txId && graph.payer==walletId)
         require((graph.coins.keys+graph.inputIds).none { it in t.quarantinedCoins || locallyQuarantined(d,it) })
         val known=spends(d)
@@ -444,10 +472,10 @@ class WalletRepository internal constructor(
         val signed=encode(Transaction(body,witnesses).toCbor(structuralLimits))
         val t=trust(); policy(t)
         val graph=try { verifier.finalizePayment(row.bundle,signed,row.ready,row.expected,t) }
-            catch(c:GraphConflict) { conflicts(d,c.conflicts); return@write null }
+            catch(c:GraphConflict) { conflicts(d,c.conflicts,historyWithTransaction(row.bundle,signed)); return@write null }
         val known=spends(d)
         val found=graph.signedSpends.mapNotNull { spend -> known[spend.coinId]?.takeIf { it.txId!=spend.txId }?.let { SpendConflict(it,spend) } }
-        if(found.isNotEmpty()) { conflicts(d,found); return@write null }
+        if(found.isNotEmpty()) { conflicts(d,found,historyWithTransaction(row.bundle,signed)); return@write null }
         if(body.outputs.size==2) {
             val change=graph.coins.getValue(ProtocolIds.coinId(txId,1uL))
             insertCoin(d,change,requireNotNull(row.changeAlias),historyWithTransaction(row.bundle,signed),graph.coins.keys+graph.inputIds)
@@ -548,6 +576,13 @@ class WalletRepository internal constructor(
             "body" to bodyBytes,"target_alias" to targetAlias,"target_bundle" to targetBundle,"state" to "PREPARED")
         check(d.update("coins",values("state" to "PREPARED","tx_id" to id.hex()),"id=? AND state='AVAILABLE'",arrayOf(coinId.hex()))==1)
         intent
+    }
+    fun cancelOnlineUnsigned(id:Bytes):Boolean=db.write { d ->
+        val intent=online(d,id)
+        if(intent.state!="PREPARED")return@write false
+        check(d.update("coins",values("state" to "AVAILABLE","tx_id" to null),"id=? AND tx_id=? AND state=\'PREPARED\'",arrayOf(intent.coinId.hex(),id.hex()))==1)
+        d.setState("settlement_queue","CANCELLED","id=?",id.hex())
+        true
     }
     fun beginOnlineSigning(id:Bytes):SigningTicket=db.write { d ->
         val t=trust();val intent=online(d,id)

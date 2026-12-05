@@ -88,7 +88,7 @@ class WalletActivity:Activity() {
             val trust=wallet.trust.current()
             val now=(System.currentTimeMillis()/1000).coerceAtLeast(0).toULong()
             Snapshot(wallet.wallet.balance(),wallet.wallet.listCoins(),wallet.wallet.pendingDeliveries(),
-                trust.snapshot.version,trust.stale(now))
+                trust.snapshot.version,trust.stale(now),wallet.wallet.resumableTransfers(),wallet.wallet.onlineIntents())
         }
         screen()
         text("OneTimeCash",28f)
@@ -129,6 +129,56 @@ class WalletActivity:Activity() {
                 useRadio(false){ session->outcome(engine.retry(session,pending)) }
             }
         }
+        if(snapshot.signing.isNotEmpty()) {
+            button("Dokończ podpisywanie ("+snapshot.signing.size+")") {
+                launchAction("Kontynuowanie podpisów…") {
+                    val plan=snapshot.signing.first()
+                    val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
+                    outcome(engine.finishSigning(this@WalletActivity,plan){amount,name->
+                        ask("Dokończ tę samą płatność",PaymentEngine.formatAmount(amount)+" OTC-TEST dla "+name)
+                    })
+                }
+            }
+            button("Anuluj niepodpisany intent") {
+                launchAction("Anulowanie…") {
+                    val plan=snapshot.signing.first()
+                    if(!ask("Anuluj przygotowanie","Możliwe tylko przed rozpoczęciem podpisu."))return@launchAction "Anulowano operację"
+                    if(withContext(Dispatchers.IO){wallet.wallet.cancelUnsigned(plan.txId)})"Przygotowanie anulowane"
+                    else "Nie można odblokować już podpisywanych wejść"
+                }
+            }
+        }
+        val available=snapshot.coins.filter{it.state==CoinState.AVAILABLE}
+        if(available.isNotEmpty()) {
+            listOf(OnlineKind.REDEEM to "Wykup monetę (online)",OnlineKind.REFRESH to "Odśwież monetę (online)").forEach { (kind,label)->
+                button(label) {
+                    launchAction(label+"…") {
+                        require(online()) { "Wymagany Internet" }
+                        val selected=chooseCoin(available)?:return@launchAction "Anulowano"
+                        if(!ask(label,PaymentEngine.formatAmount(selected.coin.output.amount)+" OTC-TEST; podpis zużywa stary klucz."))
+                            return@launchAction "Anulowano"
+                        val op=OnlineOperations(this@WalletActivity,wallet,requireNotNull(c).profile)
+                        val intent=op.prepare(kind,selected.coin.coinId)
+                        if(op.authorize(this@WalletActivity,intent))"Podpisany wniosek zapisany — prześlij raport"
+                        else "Wniosek niepewny lub klucz utracony; saldo nie zostało przywrócone"
+                    }
+                }
+            }
+        }
+        snapshot.onlineIntents.firstOrNull{it.state=="PREPARED"}?.let{intent->
+            button("Wznów przygotowany wniosek online"){
+                launchAction("Wznawianie wniosku…"){
+                    require(online())
+                    val op=OnlineOperations(this@WalletActivity,wallet,requireNotNull(c).profile)
+                    if(op.authorize(this@WalletActivity,intent))"Wniosek podpisany; prześlij raport" else "Podpis niepewny"
+                }
+            }
+            button("Anuluj niepodpisany wniosek online"){
+                launchAction("Anulowanie…"){
+                    if(withContext(Dispatchers.IO){wallet.wallet.cancelOnlineUnsigned(intent.id)})"Wniosek anulowany" else "Nie można odblokować monety"
+                }
+            }
+        }
         button("Zasil portfel testowy (online)") {
             launchAction("Emisja testowa…") {
                 val amount=askAmount("Kwota emisji")?:return@launchAction "Anulowano"
@@ -139,7 +189,7 @@ class WalletActivity:Activity() {
         button("Prześlij raport rozliczeniowy (online)") {
             launchAction("Wysyłanie raportu…") {
                 SettlementClient(this@WalletActivity,wallet,IssuerHttpClient(requireNotNull(c).url)).upload()
-                "Przesłano pakiet raportu; rozliczenie finansowe niepotwierdzone"
+                "Zweryfikowano podpisaną odpowiedź emitenta; sprawdź stan monet"
             }
         }
         button("Odśwież saldo") { launchAction("Odczyt portfela…"){ "Saldo odczytane" } }
@@ -148,10 +198,14 @@ class WalletActivity:Activity() {
         snapshot.coins.takeLast(100).reversed().forEach { coin ->
             text(PaymentEngine.formatAmount(coin.coin.output.amount)+" OTC-TEST · "+stateLabel(coin.state),14f,muted)
         }
+        if(snapshot.onlineIntents.isNotEmpty()) {
+            text("Wnioski online",20f)
+            snapshot.onlineIntents.forEach{ text(it.kind.name+" · "+it.state,14f,muted) }
+        }
         button("Diagnostyka sprzętu"){diagnostics()}
     }
     private data class Snapshot(val balance:ULong,val coins:List<LocalCoin>,val pending:List<PendingDelivery>,
-                                val version:ULong,val stale:Boolean)
+                                val version:ULong,val stale:Boolean,val signing:List<SigningPlan>,val onlineIntents:List<OnlineIntent>)
     private fun stateLabel(s:CoinState):String=when(s) {
         CoinState.AVAILABLE->"dostępna"
         CoinState.PREPARED,CoinState.SIGNING,CoinState.SIGNATURE_SAVED->"zablokowana do płatności"
@@ -234,6 +288,16 @@ class WalletActivity:Activity() {
                 .setOnCancelListener{if(c.isActive)c.resume(false)}.create()
             dialog.show()
             c.invokeOnCancellation { runOnUiThread { dialog.dismiss() } }
+        }
+    }
+    private suspend fun chooseCoin(coins:List<LocalCoin>):LocalCoin?=withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { c ->
+            val labels=coins.map{PaymentEngine.formatAmount(it.coin.output.amount)+" OTC-TEST · "+it.coin.coinId.hex().take(8)}
+            val dialog=AlertDialog.Builder(this@WalletActivity).setTitle("Wybierz monetę")
+                .setItems(labels.toTypedArray()){_,index->if(c.isActive)c.resume(coins[index])}
+                .setNegativeButton("Anuluj"){_,_->if(c.isActive)c.resume(null)}
+                .setOnCancelListener{if(c.isActive)c.resume(null)}.create()
+            dialog.show();c.invokeOnCancellation{runOnUiThread{dialog.dismiss()}}
         }
     }
     private suspend fun askAmount(title:String):ULong?=withContext(Dispatchers.Main) {

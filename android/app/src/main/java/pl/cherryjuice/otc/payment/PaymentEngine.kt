@@ -27,15 +27,17 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         val t=runtime.trust.current().snapshot
         require(s.payerId !in t.revokedWallets && s.receiverId !in t.revokedWallets)
     }
-    private suspend fun signInput(activity:Activity,ticket:SigningTicket,label:String):CoinSignResult=
-        withContext(Dispatchers.Main) {
+    private suspend fun signInput(activity:Activity,ticket:SigningTicket,label:String):CoinSignResult {
+        val signer=CoinSigner(keys())
+        return withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { continuation ->
-                val signal=CoinSigner(keys()).signSpend(activity,ticket.alias,ticket.txId.copy(),ticket.coinId.copy(),label) {
+                val signal=signer.signSpend(activity,ticket.alias,ticket.txId.copy(),ticket.coinId.copy(),label) {
                     if(continuation.isActive) continuation.resume(it)
                 }
                 continuation.invokeOnCancellation { signal.cancel() }
             }
         }
+    }
 
     suspend fun pay(activity:Activity,transport:TransportSession,
                     confirm:suspend (ULong,String)->Boolean):PaymentOutcome=withContext(Dispatchers.IO) {
@@ -92,6 +94,28 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
             PaymentOutcome.Delivered(txid)
         } catch(e:CancellationException) { throw e }
         catch(_:Exception) { PaymentOutcome.Pending(txid) }
+    }
+
+    /** Resume only the same durable intent, never a new transaction or an uncertain input. */
+    suspend fun finishSigning(activity:Activity,plan:SigningPlan,
+                              confirm:suspend(ULong,String)->Boolean):PaymentOutcome=withContext(Dispatchers.IO) {
+        val current=wallet.resumableTransfers().single{it.txId==plan.txId}
+        if(!confirm(current.amount,current.peerName))return@withContext PaymentOutcome.Cancelled
+        for(input in current.remaining) {
+            val ticket=wallet.beginSigning(current.txId,input)
+            try {
+                when(val result=signInput(activity,ticket,formatAmount(current.amount)+" OTC-TEST · "+current.peerName)) {
+                    is CoinSignResult.Signed->withContext(NonCancellable){wallet.saveSignature(ticket,result.signature)}
+                    is CoinSignResult.Uncertain->{wallet.signingFailed(ticket);return@withContext PaymentOutcome.Pending(current.txId)}
+                    CoinSignResult.Lost->{wallet.signingFailed(ticket,true);wallet.abandonLost(current.txId);return@withContext PaymentOutcome.Pending(current.txId)}
+                }
+            } catch(e:Exception) {
+                withContext(NonCancellable){runCatching{wallet.signingFailed(ticket)}}
+                throw e
+            }
+        }
+        wallet.commitSigned(current.txId)
+        PaymentOutcome.Pending(current.txId)
     }
 
     suspend fun receive(transport:TransportSession,amount:ULong):PaymentOutcome=withContext(Dispatchers.IO) {
