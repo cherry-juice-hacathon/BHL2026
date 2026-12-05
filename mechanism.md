@@ -1,108 +1,235 @@
 # OneTimeCash — mechanizm płatności P2P offline
 
-**Projekt:** BHL2026 / Cherry Juice  
-**Wersja:** 0.1 — specyfikacja koncepcyjna, proof of concept  
-**Status:** niezaudytowany projekt badawczy; wyłącznie pieniądz demonstracyjny.
+**Projekt:** BHL2026 / Cherry Juice
+**Wersja:** 0.2 — specyfikacja MVP na hackathon (zastępuje 0.1)
+**Status:** niezaudytowany projekt badawczy; wyłącznie pieniądz demonstracyjny (OTC-TEST).
+
+> **Zmiany względem 0.1:** scenariusz kryzysowy (bony gminne), warstwa rozliczenia i wykrywania konfliktów po odzyskaniu sieci, limity ryzyka (wartość, posiadanie, liczba przeskoków, ważność), certyfikaty portfeli i podpisane oferty (odpowiedzialność), lista dozwolonych modeli w atestacji, profil TEE obok StrongBox, transport Google Nearby Connections, uproszczone kodowanie kanoniczne, rozsyłanie pakietu zaufania przy okazji płatności, wyniki testu sprzętu, interfejs, technologie i rejestr decyzji projektowych.
+
+## Spis treści
+
+1. [Cel i zakres](#1-cel-i-zakres)
+2. [Scenariusz kryzysowy](#2-scenariusz-kryzysowy)
+3. [Architektura i granice zaufania](#3-architektura-i-granice-zaufania)
+4. [Model zagrożeń](#4-model-zagrożeń)
+5. [Prymitywy, kodowanie i identyfikatory](#5-prymitywy-kodowanie-i-identyfikatory)
+6. [Dane protokołu](#6-dane-protokołu)
+7. [Przygotowanie telefonu i atestacja](#7-przygotowanie-telefonu-i-atestacja)
+8. [Rejestracja portfela i emisja](#8-rejestracja-portfela-i-emisja)
+9. [Płatność A → B](#9-płatność-a--b)
+10. [Walidacja po stronie odbiorcy](#10-walidacja-po-stronie-odbiorcy)
+11. [Dlaczego kopia telefonu nie tworzy pieniędzy](#11-dlaczego-kopia-telefonu-nie-tworzy-pieniędzy)
+12. [Rozliczenie i wykrywanie konfliktów po odzyskaniu sieci](#12-rozliczenie-i-wykrywanie-konfliktów-po-odzyskaniu-sieci)
+13. [Pakiet zaufania i rozsyłanie odwołań offline](#13-pakiet-zaufania-i-rozsyłanie-odwołań-offline)
+14. [Limity ryzyka](#14-limity-ryzyka)
+15. [Awarie i maszyna stanów](#15-awarie-i-maszyna-stanów)
+16. [Komunikaty transportowe](#16-komunikaty-transportowe)
+17. [Lokalna baza](#17-lokalna-baza)
+18. [Macierz bezpieczeństwa](#18-macierz-bezpieczeństwa)
+19. [Interfejs użytkownika i oszczędzanie energii](#19-interfejs-użytkownika-i-oszczędzanie-energii)
+20. [Wykorzystane technologie](#20-wykorzystane-technologie)
+21. [Rejestr decyzji projektowych](#21-rejestr-decyzji-projektowych)
+22. [Plan implementacji i scenariusz demo](#22-plan-implementacji-i-scenariusz-demo)
+23. [Kryteria akceptacji](#23-kryteria-akceptacji)
+24. [Otwarte problemy, iOS i aspekty prawne](#24-otwarte-problemy-ios-i-aspekty-prawne)
+25. [Powiązane rozwiązania](#25-powiązane-rozwiązania)
+26. [Źródła techniczne](#26-źródła-techniczne)
+
+---
 
 ## 1. Cel i zakres
 
-OneTimeCash (OTC) umożliwia projektowo przekazywanie cyfrowej wartości pomiędzy dwoma smartfonami bez Internetu, dodatkowego sprzętu, globalnego blockchaina i centralnej autoryzacji każdej płatności. Odbiorca może następnie wydać środki innej osobie offline. Kopiowanie aplikacji, bazy lub systemu nie powinno pozwolić na podwójne wydanie.
+OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości (w scenariuszu: gminnych bonów kryzysowych) pomiędzy smartfonami **bez Internetu**, bez dodatkowego sprzętu, globalnego blockchaina i centralnej autoryzacji każdej płatności. Odbiorca może wydać otrzymane środki dalej offline, w granicach limitu przeskoków. Kopiowanie aplikacji, bazy lub systemu nie powinno pozwolić na podwójne wydanie.
 
-Kluczowa idea: każde niewydane wyjście transakcji (UTXO) jest związane z nieeksportowalnym sprzętowym kluczem ECDSA o budżecie jednego podpisu. Dane monet są kopiowalne, ale możliwość wydania nie jest kopiowalna przy spełnieniu założeń sprzętowych.
+**Kluczowa idea:** każde niewydane wyjście transakcji (UTXO) jest związane z nieeksportowalnym, sprzętowym kluczem ECDSA o budżecie **jednego podpisu**. Dane monet są kopiowalne, ale możliwość ich wydania nie — przy spełnieniu założeń sprzętowych.
 
-MVP: Android API 31+, BLE, opcjonalne NFC do rozpoczęcia sesji, jeden input, maksymalnie dwa outputy, waluta OTC-TEST. Kwoty w PLN w przykładach są ilustracyjne. Poza zakresem: prawdziwe PLN, bankowe rozliczenia, anonimowość, iOS z równoważną gwarancją, niezawodne odzyskiwanie utraconych środków oraz bezterminowa praca bez odświeżania zaufania.
+**Druga linia obrony:** offline nie da się udowodnić braku podwójnego wydania w ogólnym przypadku. Dlatego każdy portfel, który odzyska sieć, przesyła historię do emitenta. Dwa różne ważne wydania tej samej monety są kryptograficznym dowodem złamania założenia sprzętowego: emitent wstrzymuje gałęzie, wycofuje zaufanie do urządzenia lub modelu i rozsyła odwołania. **Limity** (wartość, posiadanie, liczba przeskoków, ważność) ograniczają skalę możliwej szkody.
 
-## 2. Architektura i granice zaufania
+**MVP:**
+- Android API 31+ (testowane na API 36), profil sprzętowy StrongBox lub TEE z potwierdzonym sprzętowym limitem użyć,
+- transport: Google Nearby Connections (Bluetooth / Wi-Fi Direct, bez Internetu), NFC opcjonalnie do rozpoczęcia sesji,
+- jedno wejście, maksymalnie dwa wyjścia, waluta OTC-TEST,
+- serwer emitenta i rozliczeń oraz panel gminy (sztabu).
+
+**Poza zakresem:** prawdziwe PLN, rozliczenia bankowe, anonimowość, iOS z równoważną gwarancją, niezawodne odzyskiwanie utraconych środków, bezterminowa praca bez odświeżania zaufania.
+
+---
+
+## 2. Scenariusz kryzysowy
+
+Podczas rozległego blackoutu lub klęski żywiołowej nie działają terminale płatnicze, bankomaty i Internet. W praktyce zostaje gotówka, której część mieszkańców nie ma, oraz papierowe bony, które łatwo podrobić, trudno rozliczyć i których wydania nikt nie widzi na bieżąco.
+
+OTC zastępuje papierowe bony cyfrowymi, które działają bez sieci, nie dają się skopiować i rozliczają się automatycznie, gdy łączność wraca.
+
+| Rola | Opis |
+|---|---|
+| **Gmina / sztab kryzysowy** | Emitent bonów. Rejestruje portfele, emituje bony, wykupuje je od sklepów, widzi stan w panelu. |
+| **Mieszkaniec** | Otrzymuje bony, płaci nimi offline. |
+| **Sklep / punkt usługowy** | Przyjmuje bony offline, może nimi zapłacić dalej, po powrocie sieci wymienia je w gminie. |
+| **Hurtownia / dostawca / rolnik** | Przyjmuje bony od sklepów offline, wymienia je w gminie. |
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as Gmina (emitent)
+    participant M as Mieszkaniec
+    participant S as Sklep
+    participant H as Hurtownia
+    Note over G,M: Łączność dostępna (przed kryzysem lub w punkcie sztabu)
+    G->>M: Rejestracja portfela + emisja 100 bonów
+    Note over M,H: Blackout — brak Internetu
+    M->>S: Płatność 30 (Nearby, offline)
+    S->>H: Płatność 30 za dostawę (offline, te same bony)
+    Note over M,H: Pakiet zaufania i odwołania wędrują przy okazji płatności
+    Note over G,H: Sieć wraca
+    S->>G: Rozliczenie historii
+    H->>G: Rozliczenie + wykup 30
+    G->>G: Wykrywanie konfliktów, raport dla sztabu
+```
+
+Wartość dla sztabu: po odzyskaniu sieci wie, ile bonów wydano, gdzie trafiły, ile zostało wykupionych i czy wystąpiły nadużycia.
+
+---
+
+## 3. Architektura i granice zaufania
 
 ```mermaid
 flowchart TB
-    E["Emitent testowy"] -->|"Jednorazowa emisja"| WA
-    T["Pakiet zaufania: issuer keys, CA, polityka, revocations"] --> WA
+    subgraph G["Gmina — online"]
+        E["Serwer emitenta i rozliczeń"]
+        P["Panel sztabu"]
+        E --- P
+    end
+    T["Pakiet zaufania: klucze emitenta, korzenie atestacji, polityka, lista modeli, odwołania"]
+    E -->|"Rejestracja, emisja, pakiet zaufania"| WA
+    E --> T
+    T --> WA
     T --> WB
     subgraph A["Telefon A"]
         WA["Wallet engine"]
         DA["SQLite: UTXO, DAG, outbox"]
-        HA["StrongBox / KeyMint"]
+        HA["KeyMint: StrongBox lub TEE"]
         WA <--> DA
         WA -->|"Jednorazowy podpis"| HA
     end
     subgraph B["Telefon B"]
         WB["Wallet engine"]
         DB["SQLite: UTXO, DAG, inbox"]
-        HB["StrongBox / KeyMint"]
+        HB["KeyMint: StrongBox lub TEE"]
         WB <--> DB
         WB -->|"Generowanie klucza"| HB
     end
-    WA <-->|"Uwierzytelniony BLE / transport lokalny"| WB
+    WA <-->|"Nearby Connections, offline"| WB
+    WA -.->|"Po odzyskaniu sieci: rozliczenie"| E
+    WB -.->|"Po odzyskaniu sieci: rozliczenie, wykup"| E
 ```
 
 | Komponent | Odpowiedzialność |
 |---|---|
 | Wallet UI | Kwota, odbiorca, stan; nie jest źródłem prawdy |
 | Wallet engine | Wybór monet, przygotowanie transferu, stany |
-| Proof verifier | Walidacja emisji, całego DAG, podpisów i atestacji |
-| Keystore adapter | Generowanie i użycie kluczy, bez eksportu SK |
-| Trust store | Przypięte CA, klucze emitenta, polityka urządzeń |
-| Storage | Dowody, UTXO, journal, outbox i inbox |
-| Transport | Uwierzytelniona sesja, fragmentacja, retransmisja |
+| Proof verifier | Walidacja emisji, DAG, podpisów, ofert, atestacji i limitów |
+| Keystore adapter | Generowanie i użycie kluczy, bez eksportu klucza prywatnego |
+| Trust store | Pakiet zaufania: klucze emitenta, korzenie atestacji, polityka, odwołania |
+| Storage | Dowody, UTXO, dziennik, outbox, inbox, kolejka rozliczeń |
+| Transport | Nearby Connections: sesja, porównanie tokenu, przesył paczek |
+| Settlement client | Wysyłka historii, wykup i odświeżanie monet, pobranie pakietu zaufania |
+| Serwer emitenta (`backend/`, NestJS) | Rejestracja portfeli, emisja, rejestr wydanych monet, wykrywanie konfliktów, odwołania |
+| Panel sztabu | Emisja, obieg, wykup, konflikty, wersja pakietu zaufania |
 
-Emitent nie uczestniczy w zwykłych płatnościach. Zaufany emitent jest potrzebny do kontrolowania podaży. Jego uprawnienia można docelowo rozproszyć (np. podpis progowy), lecz nie jest to część MVP.
+Emitent **nie uczestniczy w zwykłych płatnościach**. Jest potrzebny do kontroli podaży, rozliczenia i reakcji na naruszenia. Jego uprawnienia można docelowo rozproszyć (np. podpis progowy), lecz nie jest to część MVP.
 
-## 3. Model zagrożeń
+---
 
-Atakujący może modyfikować aplikację i zwykły OS, kopiować bazę i keybloby, przywracać snapshoty, klonować aplikację, manipulować BLE, generować fałszywe klucze i równolegle wywoływać podpisy.
+## 4. Model zagrożeń
 
-Warunki gwarancji:
+Atakujący może modyfikować aplikację i zwykły system operacyjny, kopiować bazę i keybloby, przywracać snapshoty, klonować aplikację, manipulować transmisją radiową, generować fałszywe klucze i równolegle wywoływać podpisy.
+
+**Warunki gwarancji (pierwsza linia — zapobieganie offline):**
 
 - Uczciwy odbiorca poprawnie weryfikuje pełną historię.
 - Emitent i jego klucze nie są skompromitowane.
-- Zaufane CA wystawiają poprawne atestacje.
+- Zaufane korzenie wystawiają poprawne atestacje.
 - Sprzęt egzekwuje atomowy, nieodwracalny limit jednego podpisu również przy wyścigach, restarcie i odtworzeniu keybloba.
 - Kryptografia zachowuje odporność na fałszowanie i kolizje.
 
-Warunek sprzętowy jest hipotezą do potwierdzenia na konkretnych urządzeniach, nie gwarancją dla każdego Androida. Nie ufamy zwykłej bazie jako mechanizmowi antyrollback. Nie zapewniamy odporności na kompromitację StrongBox/CA, utratę telefonu, kradzież środków przez złośliwe UI, odmowę usługi, utratę podpisu podczas awarii ani aktualność odwołań certyfikatów bez synchronizacji. Całkowicie kopiowalne oprogramowanie bez sprzętu lub niezależnego stanu nie może zapobiegać double spending przy dwóch izolowanych telefonach.
+Warunek sprzętowy jest **hipotezą potwierdzaną na konkretnych modelach**, nie gwarancją dla każdego Androida (wyniki: §7.2). Zwykła baza danych nie jest mechanizmem antyrollback.
 
-## 4. Prymitywy i identyfikatory
+**Druga linia — wykrywanie i reakcja (§12, §13):** jeśli założenie sprzętowe zawiedzie, podwójne wydanie zostanie wykryte przy pierwszym rozliczeniu obu gałęzi. Konflikt jest dowodem kryptograficznym, wskazuje model i portfel, a odwołanie rozchodzi się także offline, przy okazji kolejnych płatności.
 
-| Element | Profil v1 |
-|---|---|
-| Podpis | ECDSA P-256 + SHA-256 |
-| Klucz publiczny | DER SubjectPublicKeyInfo |
-| Kodowanie | Deterministyczny CBOR, RFC 8949 |
-| Hash | SHA-256 |
-| Nonce | 32 bajty CSPRNG |
-| Kwoty | Dodatnie liczby całkowite w jednostkach minimalnych |
-| Transport | Sprawdzony protokół uwierzytelnionej sesji, np. Noise z OOB |
-| Waluta | OTC-TEST |
+**Trzecia linia — limity (§14):** wartość pojedynczego wyjścia, posiadanie offline, liczba przeskoków od emisji i czas ważności ograniczają skalę i czas trwania szkody.
 
-C(x) oznacza deterministyczny CBOR, H oznacza SHA-256. Podpisy nie są częścią identyfikatora transakcji.
+**Nie zapewniamy** odporności na: kompromitację StrongBox/TEE lub korzeni atestacji przed wykryciem, utratę telefonu, kradzież środków przez złośliwy interfejs, odmowę usługi, utratę podpisu podczas awarii, aktualność odwołań bez kontaktu z siecią lub z innym portfelem. Całkowicie kopiowalne oprogramowanie bez sprzętu lub niezależnego stanu nie może zapobiegać podwójnemu wydaniu przy dwóch izolowanych telefonach.
+
+---
+
+## 5. Prymitywy, kodowanie i identyfikatory
+
+| Element | Profil v1 (MVP) | Docelowo |
+|---|---|---|
+| Podpis | ECDSA P-256 + SHA-256 | bez zmian |
+| Klucz publiczny | DER SubjectPublicKeyInfo | bez zmian |
+| Kodowanie | **Prosty format kanoniczny (PFK)** | Deterministyczny CBOR, RFC 8949 |
+| Hash | SHA-256 | bez zmian |
+| Nonce | 32 bajty CSPRNG | bez zmian |
+| Kwoty | Dodatnie liczby całkowite w jednostkach minimalnych (1/100 OTC) | bez zmian |
+| Transport | Google Nearby Connections (szyfrowany kanał + porównanie tokenu) | Noise z potwierdzeniem OOB |
+| Waluta | OTC-TEST | — |
+
+### 5.1 Prosty format kanoniczny (PFK)
+
+Kodowanie jest deterministyczne z konstrukcji — każda struktura ma jedną możliwą reprezentację:
+
+- `uint` — 8 bajtów, big-endian,
+- `bytes` — długość `uint32` big-endian + bajty,
+- `string` — UTF-8 zakodowany jako `bytes`,
+- `array<T>` — liczba elementów `uint32` + elementy w kolejności,
+- `struct` — pola w stałej kolejności zdefiniowanej w §6, bez nazw pól,
+- każda struktura podpisywana lub hashowana jest poprzedzona separatorem domeny (`string`), np. `"OTC/TX/v1"`.
+
+Dekoder odrzuca: nadmiarowe bajty na końcu, długości przekraczające limity (§14), nieznane wersje, przepełnienia, wartości zerowe tam, gdzie wymagane są dodatnie, oraz tablice `inputs` nieposortowane lub z duplikatami.
+
+### 5.2 Identyfikatory
+
+`C(x)` oznacza kodowanie PFK, `H` — SHA-256. Podpisy nie są częścią identyfikatorów transakcji.
 
 ```text
-mint_id    = H(C(["OTC/MINT/v1", mint_body]))
-tx_id      = H(C(["OTC/TX/v1", tx_body]))
-coin_id    = H(C(["OTC/OUT/v1", origin_id, output_index]))
-key_id     = H(canonical_spki)
-proof_id   = H(C(["OTC/ATTEST/v1", key_proof]))
-mint_msg   = C(["OTC/MINT-SIGN/v1", mint_id])
-spend_msg  = C(["OTC/SPEND/v1", tx_id, input_coin_id])
+mint_id     = H(C(["OTC/MINT/v1", mint_body]))
+tx_id       = H(C(["OTC/TX/v1", tx_body]))
+coin_id     = H(C(["OTC/OUT/v1", origin_id, output_index]))
+key_id      = H(canonical_spki)
+proof_id    = H(C(["OTC/ATTEST/v1", key_proof]))
+offer_id    = H(C(["OTC/OFFER/v1", offer_body]))
+wallet_id   = H(C(["OTC/WALLET/v1", wallet_spki]))
+trust_id    = H(C(["OTC/TRUST/v1", trust_body]))
+mint_msg    = C(["OTC/MINT-SIGN/v1", mint_id])
+spend_msg   = C(["OTC/SPEND/v1", tx_id, input_coin_id])
+offer_msg   = C(["OTC/OFFER-SIGN/v1", offer_id])
+redeem_id   = H(C(["OTC/REDEEM-ID/v1", redeem_body]))
+refresh_id  = H(C(["OTC/REFRESH-ID/v1", refresh_body]))
+redeem_msg  = C(["OTC/REDEEM/v1", redeem_id, coin_id])
+refresh_msg = C(["OTC/REFRESH/v1", refresh_id, coin_id])
+ack_msg     = C(["OTC/ACK/v1", session_id, tx_id, coin_id])     // podpis kluczem portfela
 ```
 
-Android SHA256withECDSA otrzymuje bezpośrednio mint_msg lub spend_msg. Każdy podpis wydania obejmuje pełną transakcję i konkretne wejście. Odrzucać niekanoniczne kodowanie, duplikaty kluczy CBOR, błędne DER ECDSA, nieznane pola v1, przepełnienia i liczby zmiennoprzecinkowe. Weryfikować krzywą i zakres r,s; normalizować low-S przy tworzeniu podpisów i wymagać tej postaci przy walidacji.
+Android `SHA256withECDSA` otrzymuje bezpośrednio odpowiednią wiadomość. Każdy podpis wydania obejmuje pełną transakcję i konkretne wejście. Weryfikator sprawdza krzywą, zakres `r, s` oraz poprawność DER. Keystore nie gwarantuje postaci low-S; ponieważ podpisy nie wpływają na identyfikatory, normalizacja `s → n − s` jest stosowana przy zapisie wyłącznie dla jednoznaczności reprezentacji, a weryfikator przyjmuje postać low-S.
 
-## 5. Dane protokołu
+---
 
-Schemat logiczny (nie JSON na łączu):
+## 6. Dane protokołu
+
+Schemat logiczny (pola w kolejności kodowania PFK):
 
 ```text
 KeyProof {
   spki: bytes
-  chain_der: array<bytes>
+  chain_der: array<bytes>          // od liścia do korzenia; korzeń nie jest ufany z paczki
   challenge: bytes32
 }
 Output {
-  amount: uint64
+  amount: uint
   owner_spki: bytes
-  attestation_hash: bytes32
+  attestation_hash: bytes32        // proof_id dowodu dla owner_spki
 }
 MintBody {
   version: 1
@@ -110,20 +237,41 @@ MintBody {
   currency: "OTC-TEST"
   issuer_id: bytes32
   serial: bytes32
+  valid_until: uint                // sekundy Unix; sprawdzane zegarem uczciwego odbiorcy
+  policy_version: uint
   outputs: array<Output>
 }
-Mint {
-  body: MintBody
-  signature: bytes
+Mint { body: MintBody, signature: bytes }
+
+WalletCert {                       // wydaje emitent przy rejestracji
+  version: 1
+  network_id: bytes32
+  wallet_spki: bytes               // zwykły klucz Keystore portfela (nie klucz monety)
+  role: uint                       // 1 mieszkaniec, 2 sklep/punkt, 3 dostawca
+  display_name: string             // np. "Sklep Spożywczy, ul. Lipowa 3"
+  valid_until: uint
+  issuer_signature: bytes          // poza kodowaniem body
 }
+OfferBody {
+  version: 1
+  network_id: bytes32
+  session_id: bytes32
+  amount: uint
+  offer_nonce: bytes32
+  owner_spki: bytes                // świeży klucz monety odbiorcy
+  owner_proof_id: bytes32
+  receiver_wallet_id: bytes32
+}
+Offer { body: OfferBody, wallet_cert: WalletCert, signature: bytes }   // podpis kluczem portfela
+
 TxBody {
   version: 1
   network_id: bytes32
   currency: "OTC-TEST"
   offer_id: bytes32
   nonce: bytes32
-  inputs: array<bytes32>    // unique, sorted
-  outputs: array<Output>   // ordered, index defines coin_id
+  inputs: array<bytes32>           // unikalne, posortowane rosnąco
+  outputs: array<Output>           // indeks definiuje coin_id; [0] = odbiorca, [1] = reszta
 }
 Transaction {
   body: TxBody
@@ -138,216 +286,353 @@ Coin {
 ProofBundle {
   mints: map<mint_id, Mint>
   transactions: map<tx_id, Transaction>
+  offers: map<offer_id, Offer>
   attestations: map<proof_id, KeyProof>
+}
+
+TrustBody {
+  version: uint                    // rośnie monotonicznie
+  network_id: bytes32
+  issued_at: uint
+  issuer_keys: array<bytes>
+  attestation_roots: array<bytes>  // korzenie atestacji Google (przypięte)
+  policy: Policy
+  allowed_models: array<{brand: string, model: string, profiles: array<uint>}>
+  revoked_cert_serials: array<bytes>     // certyfikaty pośrednie atestacji
+  revoked_models: array<{brand: string, model: string}>
+  revoked_wallets: array<bytes32>
+  quarantined_coins: array<bytes32>
+}
+TrustPackage { body: TrustBody, signature: bytes }
+
+Policy {
+  max_output_value: uint
+  hold_max: uint
+  max_depth: uint
+  max_bundle_bytes: uint
+  max_nodes: uint
+  max_certs_per_proof: uint
+  trust_max_age: uint
+  stale_trust_accept_max: uint
+}
+
+RedeemBody {
+  version: 1
+  network_id: bytes32
+  coin_id: bytes32
+  wallet_id: bytes32
+  nonce: bytes32
+}
+RefreshBody {
+  version: 1
+  network_id: bytes32
+  coin_id: bytes32
+  new_owner_spki: bytes
+  new_owner_proof: KeyProof
+  nonce: bytes32
+}
+SettlementReport {
+  wallet_cert: WalletCert
+  bundle: ProofBundle
+  redeems: array<{body: RedeemBody, signature: bytes}>     // podpis kluczem monety
+  refreshes: array<{body: RefreshBody, signature: bytes}>  // podpis kluczem monety
+  known_trust_version: uint
 }
 ```
 
-Własność i kwota wynikają z podpisanego dokumentu pochodzenia. Każde wejście wskazuje istniejące wyjście, a nie lokalne saldo. Każde wyjście powinno mieć świeży klucz. Odrzucamy ponowne użycie klucza w dostępnym grafie; globalnej świeżości nie można dowieść offline. Jeśli oszust przypisze ten sam klucz do różnych monet, podpis powiązany z konkretnym wejściem nie pozwoli wydać ich obydwu tym samym podpisem; może jednak zablokować własne środki. Identyczny coin_id wolno zaliczyć tylko raz.
+Własność i kwota wynikają z podpisanego dokumentu pochodzenia. Każde wejście wskazuje istniejące wyjście, a nie lokalne saldo. Każde wyjście ma świeży klucz. Odrzucamy ponowne użycie klucza w dostępnym grafie; globalnej świeżości nie można dowieść offline. Jeśli oszust przypisze ten sam klucz do różnych monet, podpis powiązany z konkretnym wejściem nie pozwoli wydać obu tym samym podpisem; może jednak zablokować własne środki. Identyczny `coin_id` wolno zaliczyć tylko raz.
 
-## 6. Przygotowanie telefonu
+**Głębokość monety:** `depth(mint output) = 0`, `depth(tx output) = 1 + max(depth(inputs))`. Wyjście z `depth > max_depth` jest odrzucane (§14).
 
-Android API >= 31. Sprawdź dostępność StrongBox oraz FEATURE_KEYSTORE_SINGLE_USE_KEY lub FEATURE_KEYSTORE_LIMITED_USE_KEY. Flagi są wskazówką lokalną, nie dowodem dla odbiorcy.
+---
 
-Przykład generowania klucza w Kotlinie:
+## 7. Przygotowanie telefonu i atestacja
+
+### 7.1 Profile sprzętowe
+
+| Profil | Warunek | Status |
+|---|---|---|
+| `STRONGBOX` | `attestationSecurityLevel = StrongBox`, `usageCountLimit [405] = 1` w hardwareEnforced | preferowany |
+| `TEE` | `attestationSecurityLevel = TrustedEnvironment`, `usageCountLimit [405] = 1` w hardwareEnforced | dopuszczony, jeśli model jest na liście dozwolonych |
+| `SOFTWARE` | cokolwiek innego | **odrzucony**; brak programowego fallbacku |
+| `MOCK` | oddzielny `network_id` sieci testowej | wyłącznie do demonstracji wykrywania konfliktów (§22) |
+
+Flagi systemowe `android.hardware.keystore.single_use_key` / `limited_use_key` są **wskazówką lokalną, nie dowodem**. Test (§7.2) pokazał, że urządzenia mogą nie deklarować flag, a mimo to atestować limit jako egzekwowany sprzętowo. O przyjęciu klucza decyduje wyłącznie atestacja oraz lista dozwolonych modeli w pakiecie zaufania.
+
+### 7.2 Wyniki testu sprzętu (hardware spike)
+
+Metoda: `adb shell getprop` / `pm list features` / `service list` oraz aplikacja testowa generująca klucz z `setMaxUsageCount(1)` i atestacją, parsująca rozszerzenie `1.3.6.1.4.1.11129.2.1.17` i sprawdzająca położenie tagu `[405]` oraz odrzucenie drugiego podpisu.
+
+| Parametr | Telefon 1 | Telefon 2 |
+|---|---|---|
+| Producent / model | Samsung, model [UZUPEŁNIJ] | model 24129PN74G |
+| Android / API | [UZUPEŁNIJ] | 16 / 36 |
+| Poprawki bezpieczeństwa | [UZUPEŁNIJ] | 2026-08-01 |
+| Verified boot / bootloader | [UZUPEŁNIJ] | `green` / zablokowany |
+| KeyMint (TEE) | `hardware_keystore=200` | `hardware_keystore=300` |
+| StrongBox | `strongbox_keystore=4` | `strongbox_keystore=300` |
+| Flagi `single_use_key` / `limited_use_key` | brak | brak |
+| RKP (`IRemotelyProvisionedComponent`) | obecny | [UZUPEŁNIJ] |
+| `[405]` w hardwareEnforced | ✅ potwierdzone przez zespół | ✅ potwierdzone przez zespół |
+| Drugi podpis odrzucony | ✅ | ✅ |
+
+**Do potwierdzenia przed deklaracją pełnej odporności:** odtworzenie keybloba i pełnego stanu na urządzeniu z uprawnieniami testowymi, wyścigi równoległych podpisów, generowanie atestacji w trybie samolotowym (seria ≥ 50 kluczy, RKP), pojemność bezpiecznej pamięci na niewykorzystane klucze, czasy generowania i podpisu w StrongBox i TEE.
+
+### 7.3 Generowanie klucza monety
 
 ```kotlin
-val generator = KeyPairGenerator.getInstance("EC", "AndroidKeyStore")
-generator.initialize(
-    KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
+fun generateCoinKey(alias: String, challenge: ByteArray, strongBox: Boolean): Array<Certificate> {
+    val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
         .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
         .setDigests(KeyProperties.DIGEST_SHA256)
-        .setIsStrongBoxBacked(true)
+        .setIsStrongBoxBacked(strongBox)
         .setMaxUsageCount(1)
         .setAttestationChallenge(challenge)
+        .setDevicePropertiesAttestationIncluded(true)   // marka i model w atestacji (lista dozwolonych)
         .build()
-)
-val pair = generator.generateKeyPair()
-val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-val chain = store.getCertificateChain(alias)
+    KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore")
+        .apply { initialize(spec) }
+        .generateKeyPair()
+    val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    return store.getCertificateChain(alias)
+}
 ```
 
-Jeżeli StrongBox jest niedostępny lub certyfikat nie spełnia polityki, odrzuć tryb secure. Nie stosuj programowego fallbacku. Klucz monety jest przeznaczony wyłącznie do podpisu wydania, nigdy do handshake, testu posiadania, ACK ani logowania.
+Kolejność prób: StrongBox → (jeśli `StrongBoxUnavailableException` lub zbyt wolny i polityka dopuszcza TEE) TEE. Wynik zawsze przechodzi pełną walidację atestacji; nie istnieje ścieżka programowa. Klucz monety służy **wyłącznie** do podpisu wydania, wykupu lub odświeżenia — nigdy do handshake, ACK, testu posiadania ani logowania.
 
-### 6.1 Atestacja
+**Klucz portfela** (`wallet_spki`) to zwykły klucz Keystore bez limitu użyć, generowany raz przy rejestracji. Uwierzytelnia oferty, ACK, wznowienia i raporty rozliczeniowe.
+
+### 7.4 Atestacja
 
 ```mermaid
 flowchart TD
-    A["SPKI i łańcuch X.509"] --> B{"Ścieżka do przypiętego root?"}
+    A["SPKI i łańcuch X.509"] --> B{"Ścieżka do przypiętego korzenia?"}
     B -->|Nie| X["Odrzuć"]
-    B -->|Tak| C{"Atestacja wiąże SPKI?"}
+    B -->|Tak| R{"Certyfikat lub model odwołany?"}
+    R -->|Tak| X
+    R -->|Nie| C{"Atestacja wiąże SPKI?"}
     C -->|Nie| X
-    C -->|Tak| D{"StrongBox, hardwareEnforced usageCountLimit = 1?"}
+    C -->|Tak| D{"Profil StrongBox lub TEE i usageCountLimit = 1 w hardwareEnforced?"}
     D -->|Nie| X
     D -->|Tak| E{"GENERATED, SIGN, P-256, SHA-256, challenge?"}
     E -->|Nie| X
-    E -->|Tak| F{"Polityka sprzętu i certyfikatów OK?"}
+    E -->|Tak| M{"Marka i model na liście dozwolonych dla profilu?"}
+    M -->|Nie| X
+    M -->|Tak| F{"Verified boot green, bootloader zablokowany, poziom poprawek?"}
     F -->|Nie| X
     F -->|Tak| G["Akceptuj właściwości klucza"]
 ```
 
 Weryfikator MUSI:
 
-- Zweryfikować ścieżkę X.509 do lokalnego zaufanego root, nie ufać root z paczki.
-- Poprawnie zinterpretować rozszerzenie Android Key Attestation OID 1.3.6.1.4.1.11129.2.1.17. Uwzględnić regułę pierwszego zaufanego wystąpienia rozszerzenia licząc od root; nie ufać dodatkowym certyfikatom dopisanym przez nadawcę.
-- Wymagać atestacji i poziomu KeyMint zgodnego z polityką StrongBox, usageCountLimit [405] = 1 w hardwareEnforced, origin GENERATED, purpose SIGN oraz właściwej krzywej i digest.
-- Weryfikować challenge oferty/aktualnej emisji; w historii sprawdzić kryptograficzne powiązanie dowodu z kluczem i podpisanym wyjściem.
-- Sprawdzić politykę verified boot, deviceLocked, poziomu patchy oraz unieważnień.
-- Potwierdzić trwałość zużycia po podpisie na dopuszczonym profilu sprzętowym. Tag rollbackResistance [303] sam nie dowodzi atomowego i nieodwracalnego zużycia; nie zakładać możliwości wymuszenia go publicznym API.
-- Nie traktować atestacji przy generowaniu jako dowodu aktualnego stanu systemu albo dostępnego budżetu podpisów.
+- Zweryfikować ścieżkę X.509 do lokalnego, przypiętego korzenia z pakietu zaufania; nie ufać korzeniowi z paczki.
+- Poprawnie zinterpretować rozszerzenie Android Key Attestation (OID `1.3.6.1.4.1.11129.2.1.17`), stosując regułę pierwszego zaufanego wystąpienia rozszerzenia licząc od korzenia; nie ufać dodatkowym certyfikatom dopisanym przez nadawcę.
+- Wymagać profilu z §7.1, `usageCountLimit [405] = 1` w hardwareEnforced, `origin = GENERATED`, `purpose = SIGN`, krzywej P-256 i skrótu SHA-256.
+- Odczytać `attestationIdBrand` i `attestationIdModel` z hardwareEnforced i porównać z listą dozwolonych modeli.
+- Sprawdzić challenge oferty lub emisji; w historii — kryptograficzne powiązanie dowodu z kluczem i podpisanym wyjściem.
+- Sprawdzić `rootOfTrust` (verified boot `Verified`, `deviceLocked = true`) i minimalny poziom poprawek z polityki.
+- Sprawdzić odwołania z pakietu zaufania (certyfikaty pośrednie, modele).
+- Nie traktować tagu `rollbackResistance [303]` jako dowodu atomowego zużycia; nie zakładać możliwości wymuszenia go publicznym API.
+- Nie traktować atestacji przy generowaniu jako dowodu aktualnego stanu urządzenia ani dostępnego budżetu podpisów.
 
-Pakiet zaufania jest przygotowany przed pracą offline; rotacja root CA, RKP i revocations wymagają polityki odświeżania. Brak świeżych danych uniemożliwia bezterminową gwarancję. Zegar niezaufanego OS nie jest niezależnym źródłem prawdy. Generowanie kluczy z atestacją w trybie samolotowym wymaga testów; RKP może wymagać wcześniejszego zaopatrzenia urządzenia w certyfikaty. Osobny profil puli przygotowanych kluczy byłby możliwy, lecz v1 nie akceptuje niepasującego challenge.
+Zegar niezaufanego systemu nie jest niezależnym źródłem prawdy. Ważność certyfikatów i bonów sprawdza zegar **uczciwego odbiorcy**, którego atakujący nie kontroluje.
 
-## 7. Emisja
+---
+
+## 8. Rejestracja portfela i emisja
+
+Rejestracja i emisja wymagają łączności z emitentem (przed kryzysem, w punkcie sztabu albo przez lokalną sieć sztabu).
 
 ```mermaid
 sequenceDiagram
-    participant E as Emitent
+    participant E as Emitent (gmina)
     participant A as Portfel A
-    participant H as StrongBox A
+    participant H as KeyMint A
+    Note over E,A: Rejestracja (raz)
+    A->>H: Generuj klucz portfela
+    H-->>A: wallet_spki
+    A->>E: wallet_spki + dane z weryfikacji tożsamości w punkcie
+    E->>E: Zapis: wallet_id → osoba (HMAC identyfikatora)
+    E-->>A: WalletCert + aktualny pakiet zaufania
+    Note over E,A: Emisja
     E->>A: Challenge emisji + kwota + network_id
     A->>H: Generuj SK_A z limitem 1
     H-->>A: PK_A + certyfikaty
     A->>E: PK_A + KeyProof
-    E->>E: Walidacja atestacji i autoryzacja emisji
-    E-->>A: Mint 10000 + podpis emitenta
+    E->>E: Walidacja atestacji, limitów i autoryzacja emisji
+    E-->>A: Mint 100,00 + podpis emitenta
     A->>A: Weryfikacja i zapis UTXO M:0
     Note over A,H: SK_A pozostaje w telefonie
 ```
 
-Emitent podpisuje całość mint_body, w tym sieć, serial, wartość, właściciela i hash atestacji. Klucz emisyjny nie znajduje się w aplikacji klienta. Emisja jest kontrolowana i idempotentna. Powtórny import identycznego Mint nie zwiększa salda. Przy prawdziwych pieniądzach konieczne byłyby pokrycie, wykup i odpowiedni model prawny; MVP tego nie zapewnia.
+- Emitent podpisuje całe `mint_body`, w tym sieć, serial, wartość, właściciela, hash atestacji, ważność i wersję polityki.
+- Emitent zapisuje po swojej stronie powiązanie emisji z portfelem i osobą. Dane osobowe **nie** trafiają do dokumentów krążących offline; w ofertach widoczne są tylko `wallet_id` i `display_name`.
+- Emisja jest kontrolowana i idempotentna. Ponowny import identycznego Mint nie zwiększa salda.
+- Pojedyncze wyjście nie przekracza `max_output_value`; suma emisji dla portfela nie przekracza `hold_max`.
+- Klucz emisyjny nie znajduje się w aplikacji klienta.
 
-## 8. Płatność A → B: pełna sekwencja
+---
 
-A ma 100 zł, płaci B 30 zł i otrzymuje 70 zł reszty.
+## 9. Płatność A → B
+
+A ma 100,00, płaci B 30,00 i otrzymuje 70,00 reszty.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant A as Portfel A
-    participant HA as StrongBox A
-    participant B as Portfel B
-    participant HB as StrongBox B
-    A->>B: HELLO + nonce_A
-    B-->>A: HELLO + nonce_B
-    Note over A,B: Uwierzytelniona sesja BLE, potwierdzenie SAS/QR/NFC
+    participant A as Portfel A (płacący)
+    participant HA as KeyMint A
+    participant B as Portfel B (odbiorca)
+    participant HB as KeyMint B
+    B->>B: Wpisz kwotę, rozgłaszaj (Nearby advertising)
+    A->>B: Wykrycie i żądanie połączenia (Nearby discovery)
+    Note over A,B: Oba ekrany pokazują ten sam token — użytkownicy porównują i akceptują
+    A->>B: HELLO: wersja, profil, nonce_A, trust_version, wallet_cert_A
+    B-->>A: HELLO: wersja, profil, nonce_B, trust_version, wallet_cert_B
+    Note over A,B: Wymiana nowszego pakietu zaufania, jeśli jedna strona ma starszy
     B->>HB: Generuj SK_B, limit 1, challenge sesji
     HB-->>B: PK_B + KeyProof
-    B-->>A: RECEIVER_OFFER: 30 zł, PK_B, proof
-    A->>A: Sprawdź ofertę i atestację
+    B-->>A: RECEIVER_OFFER: oferta podpisana kluczem portfela B
+    A->>A: Sprawdź WalletCert B, ofertę, atestację, limity
+    A->>A: Ekran potwierdzenia: "Zapłać 30,00 dla Sklep ..."
     A->>HA: Generuj świeży SK_A2 dla reszty
     HA-->>A: PK_A2 + KeyProof
     A->>A: Zbuduj tx: 100 → 30 + 70
     A->>B: PAYMENT_PREPARE: body + dowody
-    B->>B: Wstępna walidacja wejść i wyjść
+    B->>B: Wstępna walidacja
     B-->>A: READY: tx_id
-    A->>A: Zapisz intent i zarezerwuj wejście
+    A->>A: Zapisz intent, zarezerwuj wejście
     A->>HA: Podpisz spend_msg dla M:0
     HA-->>A: SIG_A; budżet SK_A = 0
     A->>A: Trwale zapisz podpis i outbox
     A->>B: PAYMENT_PACKAGE: tx + podpis + DAG
     B->>B: Pełna walidacja i atomowy zapis UTXO
-    B-->>A: ACK: tx_id, coin_id, ACCEPTED
+    B-->>A: ACK podpisany kluczem portfela B
     A->>A: Zakończ transfer; udostępnij resztę
     Note over A,B: Brak Internetu i zewnętrznej autoryzacji
 ```
 
-### 8.1 Handshake i oferta
+### 9.1 Sesja i oferta
 
-HELLO negocjuje wspólną wersję i profil, bez downgrade do programowych kluczy. session_id = H(C(["OTC/SESSION/v1", nonce_A, nonce_B, channel_binding])). channel_binding pochodzi z uwierzytelnionego transportu. Użytkownicy potwierdzają sesję przez SAS lub QR/NFC; sam RSSI nie dowodzi bliskości.
+- Odbiorca (sklep) rozgłasza usługę Nearby; płacący ją wykrywa. Strategia `P2P_POINT_TO_POINT`.
+- Nearby szyfruje kanał i udostępnia token uwierzytelniający połączenia. **Oba ekrany wyświetlają token, użytkownicy porównują go przed akceptacją** (odpowiednik SAS). Sama bliskość radiowa nie dowodzi tożsamości strony.
+- `session_id = H(C(["OTC/SESSION/v1", nonce_A, nonce_B, auth_token, endpoint_id_A, endpoint_id_B]))`.
+- B generuje świeży klucz po otrzymaniu `nonce_A`. `challenge = H(C(["OTC/KEY/v1", network_id, session_id, role, nonce_A, nonce_B, slot]))`. `role` rozróżnia receiver/change, `slot` — numer generowanego klucza.
+- Oferta zawiera `session_id`, `network_id`, kwotę, nonce, `owner_spki`, `KeyProof`, `receiver_wallet_id` i jest podpisana kluczem portfela B wraz z jego `WalletCert`.
+- A sprawdza: certyfikat portfela B (wystawiony przez emitenta, nieodwołany, ważny), podpis oferty, atestację klucza monety, limity. Atestacja nie dowodzi, że klucz nie został już zużyty; złośliwy odbiorca może spalić własne środki.
 
-B generuje świeży klucz po otrzymaniu nonce_A. challenge = H(C(["OTC/KEY/v1", network_id, session_id, role, nonce_A, nonce_B, slot])). role rozróżnia receiver/change, slot wskazuje numer generowanego klucza. Oferta zawiera session_id, network_id, kwotę, nonce oferty, owner_spki i KeyProof. offer_id = H(C(["OTC/OFFER/v1", offer_body])).
+Podpisana oferta wiąże klucz monety z portfelem odbiorcy. Dzięki temu po rozliczeniu emitent wie, który portfel posiadał monetę wydaną dwukrotnie (§12).
 
-B zapisuje ofertę oraz mapowanie własnego klucza przed jej wysłaniem. A sprawdza dowód. Atestacja nie dowodzi, że klucz nie został już zużyty; złośliwy odbiorca może spalić własne środki.
+### 9.2 Przygotowanie i podział
 
-### 8.2 Przygotowanie i podział
-
-A tworzy nowy klucz dla reszty. TxBody obejmuje wszystkie wejścia, wyjścia, offer_id, nonce, network_id. B sprawdza całość przed podpisaniem i potwierdza tx_id w READY. READY nie stanowi płatności.
+A tworzy nowy klucz dla reszty. `TxBody` obejmuje wszystkie wejścia, wyjścia, `offer_id`, `nonce` i `network_id`. B sprawdza całość i potwierdza `tx_id` w `READY`. `READY` nie stanowi płatności.
 
 ```mermaid
 flowchart LR
-    M["M:0 — 100 zł, PK_A"] --> T["T1 — podpis SK_A"]
-    T --> B["T1:0 — 30 zł, PK_B"]
-    T --> A["T1:1 — 70 zł, PK_A2"]
+    M["M:0 — 100,00, PK_A"] --> T["T1 — podpis SK_A"]
+    T --> B["T1:0 — 30,00, PK_B (sklep)"]
+    T --> A["T1:1 — 70,00, PK_A2 (reszta)"]
     B --> T2["T2 — podpis SK_B"]
-    T2 --> C["T2:0 — 30 zł, PK_C"]
+    T2 --> C["T2:0 — 30,00, PK_C (hurtownia)"]
 ```
 
-Suma wejść musi równać się sumie wyjść. Każde wyjście ma deterministyczny coin_id i własny klucz. W MVP jedno wejście, maks. dwa wyjścia. Rozszerzenie wielowejściowe wymaga podpisu dla każdego wejścia; bez wszystkich podpisów żadne wyjście nie jest ważne. Łączenie monet zwiększa ryzyko nieodwracalnej częściowej awarii.
+Suma wejść równa się sumie wyjść. Każde wyjście ma deterministyczny `coin_id` i własny klucz. W MVP jedno wejście, maksymalnie dwa wyjścia. Rozszerzenie wielowejściowe wymaga podpisu dla każdego wejścia; bez wszystkich podpisów żadne wyjście nie jest ważne.
 
-### 8.3 Podpisanie i dostarczenie
+### 9.3 Podpisanie i dostarczenie
 
-A trwale zapisuje niezmienny intent przed podpisem. Keystore podpisuje spend_msg. Sprzęt nie kontroluje kwoty ani semantyki transakcji; robi to weryfikator odbiorcy. Jednorazowość jest egzekwowana sprzętowo.
+- A trwale zapisuje niezmienny intent przed podpisem. Keystore podpisuje `spend_msg`. Sprzęt nie kontroluje kwoty ani semantyki transakcji — robi to weryfikator odbiorcy. Jednorazowość egzekwuje sprzęt.
+- B otrzymuje cały dowód, sprawdza go, atomowo zapisuje transakcję oraz własne UTXO i dopiero wtedy odsyła ACK. ACK jest podpisany **kluczem portfela B — nigdy kluczem monety**, bo zużyłoby to budżet dalszego wydania.
+- Brak ACK nie cofa podpisu. Reszta jest udostępniana po ACK; przy jego utracie A ponawia dostarczenie identycznej paczki. Podpisana, niedostarczona płatność jest traktowana jako wydana do czasu rozliczenia (§12).
+- Docelowo podpis wydania może wymagać uwierzytelnienia biometrycznego (klucz z `setUserAuthenticationRequired`) jako zastępstwo wycofanego Android Protected Confirmation. MVP: ekran potwierdzenia w aplikacji.
 
-B otrzymuje cały dowód, sprawdza go i atomowo zapisuje transakcję oraz własne UTXO. Dopiero wtedy odsyła ACK. ACK jest uwierzytelniony kluczem sesji lub oddzielnym kluczem komunikacyjnym — **nigdy SK_B monety**, bo zużyłby on budżet dalszego wydania.
+---
 
-Brak ACK nie cofa podpisu. MVP konserwatywnie odblokowuje resztę po ACK, a przy jego utracie ponawia dostarczenie. Finalność w sensie bezpieczeństwa podaży jest warunkowa po walidacji poprawnie podpisanej transakcji, nie zależy od ACK.
-
-## 9. Walidacja po stronie odbiorcy
+## 10. Walidacja po stronie odbiorcy
 
 ```mermaid
 flowchart TD
-    A["Paczka płatności"] --> B{"Format i sieć poprawne?"}
+    A["Paczka płatności"] --> B{"Format, sieć, rozmiar poprawne?"}
     B -->|Nie| X["Odrzuć"]
-    B -->|Tak| C{"Pełny DAG, brak cykli?"}
+    B -->|Tak| C{"Pełny DAG do emisji, brak cykli, liczba węzłów w limicie?"}
     C -->|Nie| X
-    C -->|Tak| D{"Emisja i atestacje poprawne?"}
+    C -->|Tak| D{"Emisje ważne i nieprzeterminowane, atestacje i oferty poprawne, brak odwołań?"}
     D -->|Nie| X
     D -->|Tak| E{"Podpisy wszystkich wejść i brak konfliktu?"}
     E -->|Nie| X
-    E -->|Tak| F{"Suma wejść = suma wyjść?"}
+    E -->|Tak| F{"Suma wejść = suma wyjść, głębokość w limicie?"}
     F -->|Nie| X
-    F -->|Tak| G{"Output odpowiada lokalnej ofercie?"}
+    F -->|Tak| G{"Wyjście odpowiada lokalnej ofercie, limit posiadania OK?"}
     G -->|Nie| X
     G -->|Tak| H["Atomowy zapis lub idempotentny replay"]
-    H --> I["ACK"]
+    H --> I["ACK podpisany kluczem portfela"]
 ```
 
 ```text
-verifyPayment(package, expectedOffer, localState, trustPolicy):
-    boundedCanonicalDecode(package)
-    require network, version, currency match policy
+verifyPayment(package, expectedOffer, localState, trust):
+    boundedCanonicalDecode(package, trust.policy)
+    require network, version, currency match
     require tx.offer_id == hashOffer(expectedOffer)
     resolve all referenced outputs from the proof graph
-    topologically sort required ancestors; reject cycles/missing nodes
-    recompute every mint_id, tx_id, coin_id and proof_id
+    topologically sort required ancestors; reject cycles / missing nodes
+    require nodeCount <= policy.max_nodes
+    recompute every mint_id, tx_id, coin_id, offer_id and proof_id
     spentBy = map<coin_id, tx_id>()
+    depth   = map<coin_id, uint>()
 
     for node in topological order (each unique ID once):
         if Mint:
-            require trusted issuer and valid signature
-            require valid serial and currency
-            require all outputs valid with attested owner keys
-        else:
-            require nonempty, unique, resolved inputs
+            require issuer key in trust.issuer_keys and valid signature
+            require now() <= mint.valid_until
+            require valid serial, currency, policy_version
+            for out in outputs:
+                require 0 < out.amount <= policy.max_output_value
+                require verifyAttestation(out, trust)        // §7.4
+                depth[coin_id(out)] = 0
+        else:  // Transaction
+            require nonempty, unique, sorted, resolved inputs
             require exactly one valid witness per input
-            for each input:
+            for input in inputs:
+                require input not in trust.quarantined_coins
                 require no different tx in spentBy[input]
-                require ECDSA_verify(input.owner, spend_msg, witness)
-                spentBy[input] = node.tx_id
+                require ECDSA_verify(owner(input), spend_msg(tx_id, input), witness)
+                spentBy[input] = tx_id
             require checkedSum(inputs) == checkedSum(outputs)
-            require outputs positive, bounded and attested
+            d = 1 + max(depth[input] for input in inputs)
+            require d <= policy.max_depth
+            offer = bundle.offers[tx.offer_id]
+            require verifyWalletCert(offer.wallet_cert, trust) and not revoked
+            require verifyOfferSignature(offer)
+            require outputs[0].owner_spki == offer.owner_spki and amount == offer.amount
+            for out in outputs:
+                require 0 < out.amount <= policy.max_output_value
+                require verifyAttestation(out, trust)
+                depth[coin_id(out)] = d
         require no duplicate IDs or conflicting node definitions
 
     require requested output matches local offer, amount and key
+    require localBalance + amount <= policy.hold_max
+    if trust.age > policy.trust_max_age: require amount <= policy.stale_trust_accept_max
     check conflicts against verified local history
     if already accepted same tx_id: return previous ACK
     require requested output not already spent
-    require local key reference exists (do not sign a challenge with it)
+    require local key reference exists (do not sign anything with it)
     atomically insert proof graph, UTXO and acceptance record
     return ACCEPTED
 ```
 
-Należy weryfikować wszystkie potrzebne gałęzie historii aż do emisji, nie tylko ostatni transfer. Nie wolno sumować przodka i potomka jako odrębnych pieniędzy ani wielokrotnie liczyć współdzielonych przodków. Konflikt dwóch ważnych transakcji wydających to samo wejście oznacza naruszenie założenia sprzętowego lub kryptograficznego; kwarantanna, a nie arbitralny wybór zwycięzcy.
+Należy weryfikować wszystkie gałęzie historii aż do emisji, nie tylko ostatni transfer. Nie wolno sumować przodka i potomka jako odrębnych pieniędzy ani wielokrotnie liczyć współdzielonych przodków. Konflikt dwóch ważnych transakcji wydających to samo wejście oznacza naruszenie założenia sprzętowego lub kryptograficznego — portfel oznacza gałęzie jako sporne (kwarantanna), nie wybiera zwycięzcy i zgłasza dowód przy najbliższym rozliczeniu.
 
-## 10. Dlaczego kopia telefonu nie tworzy pieniędzy?
+---
+
+## 11. Dlaczego kopia telefonu nie tworzy pieniędzy
 
 ```mermaid
 flowchart TD
-    S["A: 100 zł, SK_A z budżetem 1"] --> K["Kopia bazy przed wydaniem"]
+    S["A: 100,00, SK_A z budżetem 1"] --> K["Kopia bazy przed wydaniem"]
     S --> T["Podpis transferu do B"]
-    T --> B["B: 100 zł i nowy klucz"]
-    T --> H["StrongBox A: budżet 0"]
-    K --> R["Przywrócenie kopii: aplikacja widzi 100 zł"]
+    T --> B["B: 30,00 i nowy klucz; A: 70,00 reszty"]
+    T --> H["KeyMint A: budżet SK_A = 0"]
+    K --> R["Przywrócenie kopii: aplikacja widzi 100,00"]
     R --> P["Próba nowego transferu do C"]
     H --> P
     P --> X["Sprzęt odmawia — brak ważnego podpisu"]
@@ -356,15 +641,117 @@ flowchart TD
 Szkic argumentu bezpieczeństwa:
 
 1. Emisja tworzy określoną wartość.
-2. Każde wyjście ma jednoznaczne podpisane pochodzenie.
-3. Dwa różne poprawne wydania tego samego wejścia wymagają ważnych podpisów różnych tx_id dla tego samego coin_id i klucza.
+2. Każde wyjście ma jednoznaczne, podpisane pochodzenie.
+3. Dwa różne poprawne wydania tego samego wejścia wymagają ważnych podpisów różnych `tx_id` dla tego samego `coin_id` i klucza.
 4. To wymaga drugiego podpisu sprzętowego, fałszerstwa, kolizji hasha lub naruszenia innego założenia.
-5. Replay identycznej transakcji tworzy identyczne coin_id, nie nowe pieniądze.
+5. Replay identycznej transakcji tworzy identyczne `coin_id`, nie nowe pieniądze.
 6. Przy zachowaniu wartości każdej transakcji podaż niewydanych wyjść nie może przekroczyć autoryzowanej emisji.
+7. Jeśli założenie z punktu 4 zawiedzie, dwa podpisy są publicznie weryfikowalnym dowodem, który przy rozliczeniu uruchamia reakcję z §12.
 
 Nie jest to formalny dowód; konieczne są audyt parsera, atestacji, KeyMint i modelu awarii.
 
-## 11. Awarie i maszyna stanów
+---
+
+## 12. Rozliczenie i wykrywanie konfliktów po odzyskaniu sieci
+
+Każdy portfel, który odzyska łączność, wysyła `SettlementReport`: wszystkie znane mu węzły DAG (z inboxu i outboxu), wnioski o wykup i odświeżenie oraz wersję swojego pakietu zaufania. Raport jest uwierzytelniony kluczem portfela.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant S as Portfel (sklep)
+    participant E as Serwer emitenta
+    participant P as Panel sztabu
+    S->>E: SettlementReport: DAG, wykupy, odświeżenia
+    E->>E: Walidacja jak w §10 (bez wymogu lokalnej oferty)
+    E->>E: Rejestr wydań: coin_id → tx_id / redeem_id
+    alt Brak konfliktu
+        E->>E: Oznacz wykupione monety, wystaw nowe emisje dla odświeżeń
+        E-->>S: Potwierdzenie wykupu, nowe Mint, pakiet zaufania
+    else Konflikt: dwa wydania tej samej monety
+        E->>E: Zapisz dowód, kwarantanna obu gałęzi i potomków
+        E->>E: Odwołaj certyfikat atestacji lub model, portfel właściciela
+        E-->>S: Status sporny + nowy pakiet zaufania z odwołaniami
+        E->>P: Alert: konflikt, model urządzenia, portfel, kwota
+    end
+    E->>P: Aktualizacja: emisja, obieg, wykup
+```
+
+```text
+settle(report):
+    require verifyWalletCert(report.wallet_cert) and not revoked
+    for node in verifyGraph(report.bundle, currentTrust):     // §10 bez wymogu lokalnej oferty
+        storeIdempotent(node)
+        for input in node.inputs:
+            prev = ledger.spentBy[input]
+            if prev == null:          ledger.spentBy[input] = node.tx_id
+            elif prev != node.tx_id:  raiseConflict(input, prev, node.tx_id)
+    for r in report.redeems:
+        require ECDSA_verify(owner(r.coin_id), redeem_msg, r.signature)
+        spend(r.coin_id, r.redeem_id)                         // ten sam rejestr wydań
+        if not conflicted(r.coin_id): markRedeemed(r.coin_id, r.wallet_id)
+    for f in report.refreshes:
+        require ECDSA_verify(owner(f.coin_id), refresh_msg, f.signature)
+        require verifyAttestation(f.new_owner_proof)
+        spend(f.coin_id, f.refresh_id)
+        if not conflicted(f.coin_id): issueMint(f.new_owner_spki, amount(f.coin_id))
+
+raiseConflict(coin, txA, txB):
+    evidence = (tx(txA), tx(txB), witnesses, DAG, attestation(owner(coin)))
+    quarantine(descendants(txA) ∪ descendants(txB))
+    revoke(attestationIntermediate(owner(coin)))  // lub model, wg polityki
+    revokeWallet(walletOf(owner(coin)))           // z podpisanej oferty, która utworzyła monetę
+    publishTrustPackage(version + 1)
+    alertPanel(evidence)
+```
+
+**Wykup:** sklep lub dostawca podpisuje `RedeemBody` kluczem monety (zużywając go). Wykup jest wydaniem w tym samym rejestrze, więc wykup monety wcześniej wydanej offline zostaje wykryty jako konflikt. Wykup jest idempotentny.
+
+**Odświeżenie:** posiadacz wymienia monetę na nową emisję z nowym kluczem. Zeruje to głębokość i przedłuża ważność.
+
+**Kto ponosi stratę przy konflikcie:** decyzja regulaminowa poza protokołem. Propozycja MVP: gmina pokrywa straty uczciwych odbiorców z funduszu ryzyka (ograniczonego limitami z §14), a portfel właściciela wydanej podwójnie monety jest blokowany i identyfikowany z rejestru emitenta.
+
+**Identyfikacja:** posiadacz monety jest znany z podpisanej oferty, która ją utworzyła (lub z emisji). Model urządzenia jest znany z atestacji klucza monety.
+
+---
+
+## 13. Pakiet zaufania i rozsyłanie odwołań offline
+
+Pakiet zaufania (§6, `TrustPackage`) jest podpisany przez emitenta i ma monotonicznie rosnącą wersję. Zawiera klucze emitenta, przypięte korzenie atestacji, parametry polityki, listę dozwolonych modeli oraz odwołania (certyfikaty, modele, portfele, monety w kwarantannie).
+
+**Rozsyłanie bez pracy w tle:**
+
+1. W `HELLO` obie strony podają `trust_version`.
+2. Strona ze starszą wersją otrzymuje nowszy pakiet (`TRUST_SYNC`), weryfikuje podpis emitenta i przyjmuje go, jeśli wersja jest wyższa.
+3. Odwołanie wydane po wykryciu konfliktu rozchodzi się więc także offline, wraz z kolejnymi płatnościami — każdy uczciwy telefon staje się nośnikiem.
+
+Telefony mieszkańców **nie uruchamiają usług w tle** i nie tworzą stałej sieci mesh. Dane wędrują wyłącznie przy okazji płatności, bez dodatkowego zużycia energii.
+
+Jeśli pakiet jest starszy niż `trust_max_age`, aplikacja wyświetla ostrzeżenie, a odbiorca przyjmuje płatności tylko do `stale_trust_accept_max`.
+
+---
+
+## 14. Limity ryzyka
+
+Wartości MVP (konfigurowane w `Policy`, zmieniane przez pakiet zaufania):
+
+| Parametr | Wartość MVP | Cel |
+|---|---|---|
+| `max_output_value` | 200,00 OTC | Maksymalna wartość jednej monety |
+| `hold_max` | 500,00 OTC | Maksymalne posiadanie offline na portfel (egzekwowane przez uczciwego odbiorcę) |
+| `max_depth` | 10 przeskoków od emisji | Ogranicza zasięg ewentualnej fałszywej monety i rozmiar historii; wymusza okresowe odświeżenie |
+| ważność emisji (`valid_until`) | 7 dni | Ogranicza czas obiegu bez kontaktu z emitentem |
+| `max_bundle_bytes` | 256 KiB | Ochrona przed paczkami nadmiernego rozmiaru |
+| `max_nodes` | 128 | jw. |
+| `max_certs_per_proof` | 8 | jw. |
+| `trust_max_age` | 7 dni | Wiek pakietu zaufania, po którym obniżamy przyjmowane kwoty |
+| `stale_trust_accept_max` | 50,00 OTC | Maksymalna płatność przyjmowana przy przestarzałym pakiecie |
+
+Uczciwie: limity ograniczają wartość pojedynczej monety, posiadanie i czas obiegu, ale przy złamanym sprzęcie nie ograniczają liczby kopii. Kluczowe jest więc szybkie rozejście się odwołania (§13) oraz to, że każda kopia wygasa po `valid_until` i nie przejdzie dalej niż `max_depth`.
+
+---
+
+## 15. Awarie i maszyna stanów
 
 ```mermaid
 stateDiagram-v2
@@ -376,139 +763,314 @@ stateDiagram-v2
     SIGNING --> UNCERTAIN: crash lub nieznany rezultat
     SIGNED_PENDING --> SIGNED_PENDING: retry identycznej paczki
     SIGNED_PENDING --> DELIVERED: ACK
+    SIGNED_PENDING --> SETTLED: rozliczenie z emitentem
     UNCERTAIN --> SIGNED_PENDING: odzyskano dokładnie ten podpis
     UNCERTAIN --> LOST: brak bezpiecznego odzyskania
     DELIVERED --> [*]
+    SETTLED --> [*]
     LOST --> [*]
 ```
 
 | Awaria | Działanie |
 |---|---|
 | Przed SIGNING | Anulowanie przygotowania |
-| Podpis zapisany, brak wysyłki | Retry z outbox |
+| Podpis zapisany, brak wysyłki | Retry z outbox (ta sama sesja lub nowa, uwierzytelniona kluczem portfela) |
 | B odebrał, ale nie zapisał | Brak ACK, retransmisja |
-| B zapisał, ACK zaginął | Idempotentny ACK bez ponownego kredytowania |
-| Sprzęt zużył klucz, podpis nie został zapisany | UNCERTAIN; możliwa trwała utrata wartości |
-| Część podpisów transakcji wielowejściowej | Nie uznawaj żadnego wyjścia, nie zmieniaj intent |
-| Utrata telefonu lub klucza | Możliwa nieodwracalna utrata środków |
+| B zapisał, ACK zaginął | Idempotentny ACK bez ponownego zaliczenia |
+| Sprzęt zużył klucz, podpis nie został zapisany | UNCERTAIN; możliwa trwała utrata wartości monety |
+| Podpis zapisany, odbiorca nigdy nie odebrał | Moneta wydana do rozliczenia; emitent widzi, że odbiorca jej nie zgłosił, i może ją odtworzyć po okresie karencji (decyzja regulaminowa) |
+| Część podpisów transakcji wielowejściowej | Nie uznawaj żadnego wyjścia, nie zmieniaj intentu |
+| Utrata telefonu | Możliwa nieodwracalna utrata środków offline (jak gotówki); portfel można zablokować u emitenta |
 
-Publiczne API Androida nie zapewnia atomowej operacji „zużyj klucz i trwale zapisz podpis w outbox”. Journal ogranicza ryzyko, ale nie usuwa krytycznego okna. Po rozpoczęciu SIGNING nie wolno automatycznie odblokować wejścia na podstawie timeoutu, braku ACK lub odtworzonej bazy. Wznowienie przesyła identyczny podpisany dokument; nigdy nie tworzy nowego transferu do innego odbiorcy.
+Publiczne API Androida nie zapewnia atomowej operacji „zużyj klucz i trwale zapisz podpis”. Dziennik ogranicza ryzyko, ale nie usuwa krytycznego okna. Po rozpoczęciu SIGNING nie wolno automatycznie odblokować wejścia na podstawie timeoutu, braku ACK lub odtworzonej bazy. Wznowienie przesyła identyczny podpisany dokument; nigdy nie tworzy nowego transferu do innego odbiorcy.
 
-## 12. Komunikaty transportowe
+---
+
+## 16. Komunikaty transportowe
 
 | Typ | Kierunek | Zawartość |
 |---|---|---|
-| HELLO | A ↔ B | wersja, profil, nonce, sesja |
-| RECEIVER_OFFER | B → A | session_id, kwota, offer nonce, SPKI, KeyProof |
-| PAYMENT_PREPARE | A → B | tx_body, wstępne dowody, tx_id |
-| READY | B → A | session_id, tx_id |
+| HELLO | A ↔ B | wersja, profil, nonce, `trust_version`, `WalletCert` |
+| TRUST_SYNC | A ↔ B | nowszy `TrustPackage` (tylko gdy wersje się różnią) |
+| RECEIVER_OFFER | B → A | podpisana oferta: `session_id`, kwota, nonce, SPKI, `KeyProof`, `WalletCert` |
+| PAYMENT_PREPARE | A → B | `tx_body`, wstępne dowody, `tx_id` |
+| READY | B → A | `session_id`, `tx_id` |
 | PAYMENT_PACKAGE | A → B | podpisana transakcja, DAG, identyfikator wyjścia |
-| ACK | B → A | tx_id, coin_id, ACCEPTED |
-| RESUME | A ↔ B | tx_id, status dostarczenia |
-| ERROR | A ↔ B | kod błędu, transfer ID |
+| ACK | B → A | `tx_id`, `coin_id`, `ACCEPTED`, podpis kluczem portfela B |
+| RESUME | A ↔ B | `tx_id`, status dostarczenia, podpis kluczem portfela |
+| ERROR | A ↔ B | kod błędu, identyfikator transferu |
 
-Każdy komunikat związany z uwierzytelnioną sesją. Wznowienie w nowej sesji wymaga uwierzytelnienia odpowiedniej strony przez wcześniej zapisany oddzielny klucz komunikacyjny lub ponowne potwierdzenie OOB. Nie zmieniamy podpisanego tx_body i offer_id.
+Każdy komunikat jest związany z sesją. Wznowienie w nowej sesji wymaga podpisu kluczem portfela zapisanym w poprzedniej sesji. Nie zmieniamy podpisanego `tx_body` ani `offer_id`.
 
-BLE GATT: central/peripheral, charakterystyki sterowania i danych, negocjacja MTU, numeracja fragmentów, limity, retransmisja. Nie projektować własnego szyfrowania. Wstępne limity do testów: 1 MiB paczka, 128 węzłów historii, 32 certyfikaty w jednym dowodzie, 1 input / 2 outputs. Nie przycinać historii bez bezpiecznego checkpointu.
+**Nearby Connections:** komunikaty sterujące jako `Payload.fromBytes` (do limitu rozmiaru pojedynczego payloadu bajtowego Nearby); `PAYMENT_PACKAGE` i `TRUST_SYNC` przy większych rozmiarach jako `Payload.fromStream`. Nie projektujemy własnego szyfrowania. Uprawnienia Androida 12+: `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`; Androida 13+: `NEARBY_WIFI_DEVICES`. Nearby jest aktywne tylko na ekranie płatności lub odbioru.
 
-## 13. Lokalna baza
+**NFC (opcjonalnie):** zbliżenie przekazuje identyfikator usługi i `nonce`, żeby przyspieszyć wykrycie urządzenia; nie przenosi płatności.
+
+---
+
+## 17. Lokalna baza
 
 ```text
-coins(coin_id PK, origin_id, output_index, amount, owner_key_id, status)
-keys(key_id PK, alias UNIQUE, spki, attestation_hash, role)
+coins(coin_id PK, origin_id, output_index, amount, owner_key_id, depth, valid_until, status)
+keys(key_id PK, alias UNIQUE, spki, attestation_hash, role, profile)
+wallet(wallet_id PK, alias UNIQUE, wallet_cert)
 proof_nodes(node_id PK, kind, canonical_body, witnesses)
 attestations(attestation_hash PK, canonical_proof)
 offers(offer_id PK, session_id, expected_amount, key_id, body, status)
-transfers(tx_id PK, canonical_body, status, peer_ref)
+transfers(tx_id PK, canonical_body, status, peer_wallet_id)
 transfer_inputs(tx_id, coin_id, witness, UNIQUE(tx_id, coin_id))
 outbox(tx_id PK, signed_package, delivery_status)
 inbox(tx_id PK, accepted_coin_id, ack)
+trust(version PK, canonical_package, received_at)
+settlement_queue(item_id PK, kind, body, status)
+conflicts(coin_id PK, tx_a, tx_b, evidence, reported)
 ```
 
-Saldo dostępne to suma unikalnych własnych zweryfikowanych UTXO bez blokady, znanego wydania lub stanu niepewnego. Obecność aliasu nie dowodzi dostępnego budżetu podpisów. Po odtworzeniu bazy UI może pokazać błędne saldo, ale sprzęt ma odmówić drugiego podpisu. SQLite nie jest mechanizmem antyrollback. Historia ujawnia kwoty i powiązania; ograniczać logi, stosować szyfrowanie danych w spoczynku i nie eksportować SK.
+Saldo dostępne to suma unikalnych własnych, zweryfikowanych UTXO bez blokady, znanego wydania, kwarantanny lub stanu niepewnego. Obecność aliasu nie dowodzi dostępnego budżetu podpisów. Po odtworzeniu bazy interfejs może pokazać błędne saldo, ale sprzęt odmówi drugiego podpisu. SQLite nie jest mechanizmem antyrollback. Historia ujawnia kwoty i powiązania; ograniczamy logi, szyfrujemy dane w spoczynku i nie eksportujemy kluczy prywatnych.
 
-## 14. Macierz bezpieczeństwa
+---
+
+## 18. Macierz bezpieczeństwa
 
 | Atak | Obrona / ograniczenie |
 |---|---|
-| Zmiana kwoty/odbiorcy | Podpis całego tx_body |
-| Fałszywa emisja | Przypięty klucz emitenta |
+| Zmiana kwoty lub odbiorcy | Podpis całego `tx_body`; oferta podpisana przez odbiorcę |
+| Fałszywa emisja | Przypięty klucz emitenta w pakiecie zaufania |
 | Drugi transfer tej samej monety | Sprzętowy budżet jednego podpisu |
-| Kopia systemu / keybloba | Warunkowa odporność sprzętowa, wymaga testów |
+| Kopia systemu lub keybloba | Warunkowa odporność sprzętowa (§7.2); wykrycie przy rozliczeniu (§12) |
 | Klon na inne urządzenie | Nieeksportowalny klucz |
-| Fałszywy certyfikat / emulator | Walidacja CA, SPKI, challenge i polityki |
-| Programowy limit użycia | Odrzucenie bez potwierdzenia hardwareEnforced |
-| Replay | Deterministyczne IDs, deduplikacja |
-| Powtórzone wejścia / przodkowie | Walidacja DAG, spentBy |
-| MITM | Uwierzytelniona sesja OOB i związanie oferty |
-| Root / zmodyfikowane UI | Nie rozmnaża wartości przy spełnieniu założeń; może spalić lub ukraść środki |
-| Skompromitowany sprzęt/CA | Brak pełnej ochrony offline |
-| Przerwanie transferu | Outbox, ryzyko utraty podpisu |
-| Nadmierna historia / malformed CBOR | Limity i fuzzing |
+| Fałszywy certyfikat lub emulator | Walidacja korzenia, SPKI, challenge, profilu i listy modeli |
+| Programowy limit użycia | Odrzucenie bez `[405]` w hardwareEnforced |
+| Złamanie sprzętu jednego modelu | Konflikt jako dowód → kwarantanna, odwołanie modelu lub certyfikatu, blokada portfela; limity z §14 |
+| Przestarzały pakiet zaufania | Rozsyłanie przy płatnościach; obniżony limit przyjęcia |
+| Podszycie się pod sklep | Certyfikat portfela wystawiony przez gminę, nazwa na ekranie, porównanie tokenu |
+| Przekaźnik radiowy (relay) / MITM | Porównanie tokenu na obu ekranach, oferta związana z sesją |
+| Replay | Deterministyczne identyfikatory, deduplikacja |
+| Powtórzone wejścia lub przodkowie | Walidacja DAG, `spentBy` |
+| Root lub zmodyfikowany interfejs | Nie rozmnaża wartości przy spełnieniu założeń; może spalić lub ukraść środki właściciela |
+| Skompromitowany emitent lub korzeń atestacji | Brak pełnej ochrony |
+| Przerwanie transferu | Outbox, retry; ryzyko utraty podpisu |
+| Nadmierna historia, złośliwe kodowanie | Limity rozmiaru i głębokości, ścisły dekoder, testy z losowymi danymi |
 
-## 15. Plan implementacji
+---
+
+## 19. Interfejs użytkownika i oszczędzanie energii
+
+Zasady (sytuacja stresowa, słaba bateria, często starsi użytkownicy):
+
+- **Wysoki kontrast i ciemny motyw** (mniejsze zużycie energii na ekranach OLED), duże przyciski (min. 48 dp), tekst min. 18 sp.
+- **Maksymalnie trzy interakcje** do zapłaty: „Zapłać” → porównaj kod → „Potwierdź”.
+- Stan zawsze opisany słowami i kolorem jednocześnie: zielony „Przyjęto”, czerwony „Odrzucono — powód”, żółty „Oczekuje na rozliczenie”.
+- Na ekranie głównym: saldo dostępne, kwota w trakcie wysyłki lub niepewna, wiek pakietu zaufania, liczba pozycji do rozliczenia.
+- Nazwa odbiorcy z certyfikatu portfela pokazywana dużą czcionką przed potwierdzeniem.
+
+Ekrany:
+
+| Ekran | Elementy |
+|---|---|
+| Start | Saldo, przyciski „Zapłać” / „Odbierz”, status pakietu zaufania, „Rozlicz” (gdy jest sieć) |
+| Odbierz | Kwota (klawiatura numeryczna) → oczekiwanie → token do porównania → wynik |
+| Zapłać | Wyszukiwanie → token do porównania → nazwa odbiorcy i kwota → „Potwierdź” → wynik |
+| Rozlicz | Liczba transakcji do wysłania, wykup (sklepy, dostawcy), wynik |
+| Panel sztabu (web) | Emisja, w obiegu, wykupione, konflikty, odwołania, wersja pakietu zaufania |
+
+**Energia:** brak usług w tle, Nearby aktywne tylko na ekranach płatności i odbioru, brak okresowych zapytań sieciowych (rozliczenie uruchamia użytkownik lub zdarzenie powrotu sieci). **Transfer:** typowa paczka płatności to kilka–kilkadziesiąt kB, ograniczona `max_bundle_bytes`.
+
+---
+
+## 20. Wykorzystane technologie
+
+| Obszar | Technologia | Zastosowanie |
+|---|---|---|
+| Aplikacja mobilna | Android, Kotlin, minSdk 31 (testowane na API 36) | Portfel mieszkańca, sklepu i dostawcy |
+| Bezpieczny sprzęt | Android Keystore / KeyMint (StrongBox, TEE) | Klucze nieeksportowalne, `setMaxUsageCount(1)` |
+| Atestacja | Android Key Attestation (X.509, rozszerzenie `1.3.6.1.4.1.11129.2.1.17`) | Dowód sprzętowych właściwości klucza i modelu urządzenia |
+| Kryptografia | ECDSA P-256, SHA-256 (`java.security`) | Podpisy wydania, ofert, emisji, pakietu zaufania |
+| Transport offline | Google Play services — Nearby Connections | Szyfrowana sesja P2P przez Bluetooth / Wi-Fi Direct bez Internetu |
+| NFC (opcjonalnie) | Android NFC | Szybkie rozpoczęcie sesji |
+| Przechowywanie | SQLite [UZUPEŁNIJ: Room / SQLDelight] | UTXO, DAG, outbox, inbox, kolejka rozliczeń |
+| Kodowanie | Prosty format kanoniczny (§5.1) | Deterministyczne identyfikatory i podpisy |
+| Serwer emitenta | NestJS 11 (TypeScript, Node.js) + [UZUPEŁNIJ: SQLite / PostgreSQL] | Rejestracja, emisja, rozliczenie, konflikty, pakiet zaufania |
+| Panel sztabu | [UZUPEŁNIJ: framework web] | Obraz sytuacji dla gminy |
+| Narzędzia | Android Studio, ADB, OpenSSL (analiza certyfikatów) | Rozwój i test sprzętu |
+
+---
+
+## 21. Rejestr decyzji projektowych
+
+| ID | Decyzja | Uzasadnienie | Konsekwencja |
+|---|---|---|---|
+| D1 | Sprzętowy klucz jednorazowy na każdą monetę (UTXO) | Jedyny dostępny dla aplikacji stan, którego rollback nie przywraca | Wymaga urządzeń z `[405]` w hardwareEnforced |
+| D2 | Otrzymane środki można wydać dalej offline | Kluczowa wartość w kryzysie: sklep płaci dostawcy bez sieci | Ryzyko rozejścia fałszywych monet przy złamaniu sprzętu → D3, D4 |
+| D3 | Warstwa rozliczenia z wykrywaniem konfliktów i odwołaniami | Druga linia obrony; wymóg obsługi synchronizacji i konfliktów | Serwer emitenta i panel sztabu |
+| D4 | Limity: wartość, posiadanie, głębokość, ważność | Ograniczenie skali i czasu trwania szkody | Monety wymagają okresowego odświeżenia online |
+| D5 | Certyfikaty portfeli i podpisane oferty | Zamknięty krąg uczestników (bony gminne), identyfikacja posiadacza przy konflikcie | Mniejsza prywatność: `wallet_id` widoczne w historii |
+| D6 | Lista dozwolonych modeli w atestacji | Flagi systemowe są niewiarygodne; trwałość zużycia trzeba testować per model | Nowe modele wymagają testu i aktualizacji pakietu zaufania |
+| D7 | Profil TEE dopuszczony obok StrongBox | Oba profile atestują `[405]` sprzętowo; StrongBox bywa wolniejszy | Polityka może zawęzić do StrongBox |
+| D8 | Nearby Connections zamiast własnego BLE GATT + Noise | Szyfrowanie, podział danych i porównanie tokenu bez własnej implementacji | Zależność od Google Play services; Noise jako cel docelowy |
+| D9 | Prosty format kanoniczny zamiast CBOR w MVP | Deterministyczny z konstrukcji, mniej pracy i ryzyka parsera | Migracja do CBOR w kolejnej wersji |
+| D10 | Brak usług w tle; odwołania wędrują przy płatnościach | Oszczędność baterii w kryzysie, ograniczenia Androida | Odwołania docierają z opóźnieniem zależnym od ruchu |
+| D11 | Brak programowego fallbacku | Programowy limit nie chroni przed rollbackiem | Urządzenia bez wsparcia nie mogą uczestniczyć (poza siecią MOCK) |
+| D12 | Tylko Android w MVP | iOS nie udostępnia kluczy z limitem użyć; emulacja karty wymaga uprawnienia Apple | iOS w planach rozwoju (§24) |
+
+---
+
+## 22. Plan implementacji i scenariusz demo
 
 ```text
 app/
-  wallet/           # UI i use cases
-  protocol/         # modele, CBOR, IDs
+  wallet/           # UI i przypadki użycia
+  protocol/         # modele, kodowanie PFK, identyfikatory
   crypto/           # Keystore, ECDSA, hash
-  attestation/      # X.509, ASN.1, trust policy
-  proof/            # walidacja DAG
-  storage/          # SQLite, outbox/inbox
-  transport/        # BLE i sesje
-issuer-demo/        # narzędzie emisji testowej
+  attestation/      # X.509, ASN.1, polityka zaufania
+  proof/            # walidacja DAG i limitów
+  storage/          # SQLite, outbox/inbox, kolejka rozliczeń
+  transport/        # Nearby Connections, sesje
+  settlement/       # klient rozliczeń i pakietu zaufania
+backend/            # serwer emitenta i rozliczeń (NestJS)
+dashboard/          # panel sztabu
+tools/hw-check/     # aplikacja testu sprzętu
 tests/
 mechanism.md
 ```
 
-1. **Hardware spike (blokujący):** zidentyfikować dwa rzeczywiste telefony, potwierdzić sprzętowy limit, atestację, generowanie offline i brak drugiego podpisu.
-2. **Core:** deterministyczne kodowanie, identyfikatory, test vectors, emisja i weryfikator.
-3. **Wallet:** import, stany, jedno wejście i reszta.
-4. **BLE:** handshake, oferta, prepare, podpis, dostarczenie, ACK i resume.
-5. **Demo:** A dostaje 100, płaci B 30, B przekazuje 30 C, A ma 70; restore A nie pozwala wydać starego UTXO.
-6. **Hardening:** crash injection, wyścigi, rollback, fuzzing, audyt i formalizacja.
+Kolejność prac:
 
-### Kryteria akceptacji
+1. **Test sprzętu** — wykonany dla dwóch telefonów (§7.2); pozostałe testy z §7.2 w miarę czasu.
+2. **Rdzeń:** kodowanie PFK, identyfikatory, wektory testowe, weryfikator atestacji, weryfikator DAG i limitów.
+3. **Emitent:** rejestracja portfela, emisja, pakiet zaufania.
+4. **Portfel:** import emisji, stany, jedno wejście z resztą.
+5. **Transport:** Nearby — HELLO, TRUST_SYNC, oferta, prepare, podpis, dostarczenie, ACK, resume.
+6. **Rozliczenie:** raport, rejestr wydań, wykup, odświeżenie, konflikty, odwołania, panel.
+7. **Interfejs** według §19.
+
+**Scenariusz demo (ok. 3 minuty z 5 minut prezentacji):**
+
+1. Gmina rejestruje mieszkańca i sklep, emituje mieszkańcowi 100,00 (panel: „emisja 100”).
+2. Tryb samolotowy na wszystkich telefonach.
+3. Mieszkaniec płaci w sklepie 30,00: porównanie kodu, potwierdzenie, reszta 70,00.
+4. Sklep płaci dostawcy 30,00 tymi samymi bonami — offline.
+5. **Atak:** przywrócenie kopii danych aplikacji mieszkańca; aplikacja pokazuje 100,00, ale próba płatności kończy się odmową sprzętu.
+6. Powrót sieci: sklep i dostawca rozliczają się, dostawca wykupuje 30,00; panel pokazuje obieg i wykup.
+7. **Druga linia obrony:** w sieci `MOCK` (klucze programowe, osobny `network_id`) pokazujemy wymuszone podwójne wydanie — rozliczenie wykrywa konflikt, panel wyświetla alert i odwołanie, a nowy pakiet zaufania trafia offline do kolejnego telefonu przy płatności.
+
+Zapas: nagranie wideo całego scenariusza na wypadek problemów z łącznością radiową na scenie.
+
+### 22.1 Zadania
+
+Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowiednie sekcje i warunek ukończenia.
+
+- [ ] **Z1. Dokumentacja: `mechanism.md` v0.2 i nowy `README.md`** (issue #1)
+  - Specyfikacja v0.2 i nowy `README.md` w repozytorium, uzupełnione wszystkie `[UZUPEŁNIJ]`.
+  - *Gotowe, gdy:* oba pliki są w `main`, diagramy Mermaid renderują się na GitHubie, w dokumentacji nie ma placeholderów.
+- [ ] **Z2. Rozliczenie po odzyskaniu sieci i wykrywanie konfliktów** (§12)
+  - Endpoint `SettlementReport` w `backend/`, walidacja grafu, rejestr `coin_id → tx_id`, idempotencja, kwarantanna, dowód konfliktu.
+  - *Gotowe, gdy:* ponowne wysłanie raportu nie zmienia stanu; dwa wydania tej samej monety tworzą konflikt z dowodem.
+- [ ] **Z3. Wykup i odświeżenie monet** (§12)
+  - `RedeemBody`, `RefreshBody`, podpis kluczem monety, wykup jako wydanie w tym samym rejestrze, nowa emisja przy odświeżeniu.
+  - *Gotowe, gdy:* wykup monety wydanej wcześniej offline daje konflikt; odświeżenie zeruje głębokość.
+- [ ] **Z4. Pakiet zaufania i `TRUST_SYNC`** (§13)
+  - Struktura `TrustPackage`, podpis emitenta, monotoniczna wersja, wymiana w `HELLO`, przyjęcie tylko nowszej wersji.
+  - *Gotowe, gdy:* odwołanie wydane przez serwer dociera offline do telefonu C przez płatność z telefonem B.
+- [ ] **Z5. Limity ryzyka w walidatorze** (§14, §10)
+  - `Policy`, `max_output_value`, `hold_max`, `max_depth`, `valid_until`, `trust_max_age`, `stale_trust_accept_max`, limity rozmiaru.
+  - *Gotowe, gdy:* testy odrzucają każde przekroczenie.
+- [ ] **Z6. Certyfikaty portfeli i podpisane oferty** (§6, §8, §9)
+  - Rejestracja portfela, `WalletCert`, oferta podpisana kluczem portfela, `ACK` i `RESUME` podpisane kluczem portfela (nigdy kluczem monety).
+  - *Gotowe, gdy:* płacący widzi nazwę odbiorcy z certyfikatu; oferta bez ważnego certyfikatu jest odrzucana.
+- [ ] **Z7. Atestacja: lista modeli i profil TEE** (§7)
+  - `setDevicePropertiesAttestationIncluded(true)`, odczyt marki i modelu z hardwareEnforced, profile `STRONGBOX` / `TEE`, odwołania certyfikatów i modeli.
+  - *Gotowe, gdy:* klucz z modelu spoza listy lub z `[405]` w softwareEnforced jest odrzucany.
+- [ ] **Z8. Transport: Nearby Connections** (§9.1, §16)
+  - `P2P_POINT_TO_POINT`, rozgłaszanie przez odbiorcę, porównanie tokenu na obu ekranach, `session_id` z tokenem, payloady bytes / stream, uprawnienia Androida 12+ i 13+.
+  - *Gotowe, gdy:* pełna sesja `HELLO` → `ACK` działa w trybie samolotowym.
+- [ ] **Z9. Kodowanie PFK** (§5.1)
+  - Koder i dekoder w Kotlinie (aplikacja) i TypeScripcie (serwer), separatory domen, ścisłe odrzucanie, wspólne wektory testowe dla obu implementacji.
+  - *Gotowe, gdy:* identyfikatory liczone w aplikacji i na serwerze są identyczne dla wektorów testowych.
+- [ ] **Z10. Panel sztabu** (§19)
+  - Emisja, monety w obiegu, wykupione, konflikty, odwołania, wersja pakietu zaufania.
+  - *Gotowe, gdy:* demo pokazuje konflikt z sieci `MOCK` jako alert.
+- [ ] **Z11. Sieć `MOCK` do demonstracji konfliktu** (§7.1, §22)
+  - Osobny `network_id`, klucze programowe, wymuszone podwójne wydanie.
+  - *Gotowe, gdy:* `MOCK` nigdy nie jest akceptowany w sieci produkcyjnej demo, a rozliczenie `MOCK` wykrywa konflikt.
+- [ ] **Z12. Test sprzętu: dane Samsunga i brakujące testy** (§7.2)
+  - Uzupełnienie tabeli, atestacja offline (seria ≥ 50 kluczy), pojemność kluczy, czasy, wyścigi.
+  - *Gotowe, gdy:* tabela w §7.2 jest kompletna.
+- [ ] **Z13. Interfejs według §19**
+  - Ekrany Start, Zapłać, Odbierz, Rozlicz; wysoki kontrast, ciemny motyw, maks. 3 kroki do zapłaty, stan opisany słowem i kolorem.
+  - *Gotowe, gdy:* osoba spoza zespołu wykonuje płatność bez instrukcji.
+
+---
+
+## 23. Kryteria akceptacji
 
 - [ ] Dwa zgodne telefony działają z wyłączonym Internetem.
-- [ ] Certyfikat potwierdza sprzętowe właściwości klucza.
+- [ ] Certyfikat potwierdza sprzętowe właściwości klucza i model z listy dozwolonych.
 - [ ] Drugi różny podpis po wykorzystaniu klucza nie powstaje.
 - [ ] Wyścig równoległych operacji nie daje dwóch ważnych podpisów.
-- [ ] Restart i restore bazy nie przywracają zdolności wydania.
-- [ ] Odtworzenie keybloba i pełnego stanu testowane na autoryzowanym urządzeniu; sam backup aplikacji nie wystarcza do deklaracji pełnego antyrollback.
-- [ ] Odrzucane są klucze programowe, sfałszowane łańcuchy, błędny challenge.
-- [ ] Odrzucane są zmienione kwoty, powtórzone wejścia, overflow, niepełny/cykliczny DAG, brak podpisu, obca sieć.
+- [ ] Restart i przywrócenie bazy nie przywracają zdolności wydania.
+- [ ] Odtworzenie keybloba i pełnego stanu przetestowane na urządzeniu testowym; sam backup aplikacji nie wystarcza do deklaracji pełnej ochrony przed rollbackiem.
+- [ ] Odrzucane są klucze programowe, sfałszowane łańcuchy, błędny challenge, modele spoza listy, odwołane certyfikaty i portfele.
+- [ ] Odrzucane są zmienione kwoty, powtórzone wejścia, przepełnienia, niepełny lub cykliczny DAG, brak podpisu, obca sieć, przekroczona głębokość, przeterminowana emisja, przekroczony limit posiadania.
 - [ ] Replay nie zwiększa salda; ACK nie zużywa klucza monety.
-- [ ] Podział 100 na 30 + 70 i kolejny transfer działają.
-- [ ] Awarie w każdym stanie dają przewidywalne zachowanie; UNCERTAIN raportowany.
+- [ ] Podział 100 na 30 + 70 i kolejny transfer offline działają.
+- [ ] Rozliczenie po odzyskaniu sieci jest idempotentne; wykup działa; konflikt w sieci MOCK jest wykrywany i skutkuje odwołaniem.
+- [ ] Nowszy pakiet zaufania przechodzi offline przy płatności.
+- [ ] Awarie w każdym stanie dają przewidywalne zachowanie; UNCERTAIN jest raportowany.
 - [ ] Brak podpisu emitenta uniemożliwia utworzenie ważnej wartości.
-- [ ] Nieudana kwalifikacja urządzenia wyłącza secure; mock ma oddzielny network_id.
+- [ ] Nieudana kwalifikacja urządzenia wyłącza tryb bezpieczny; MOCK ma oddzielny `network_id`.
 
-## 16. Otwarte problemy
+---
+
+## 24. Otwarte problemy, iOS i aspekty prawne
 
 | Obszar | Status |
 |---|---|
-| Sprzętowy limit StrongBox | Niezbędne testy konkretnych urządzeń |
-| Wyścigi, restart, restore keybloba | Krytyczne założenie do zweryfikowania |
-| Generowanie atestacji offline | Zależne od RKP i urządzenia |
+| Trwałość zużycia klucza przy odtworzeniu keybloba | Krytyczne założenie do zweryfikowania per model |
+| Wyścigi i restart w trakcie podpisu | Do przetestowania |
+| Generowanie atestacji offline (RKP) | Do przetestowania seriami w trybie samolotowym |
+| Pojemność bezpiecznej pamięci na niewykorzystane klucze | Do zmierzenia |
 | Atomowe zużycie klucza i zapis podpisu | Brak gwarancji publicznego API |
-| iOS | Nie deklarujemy równoważnego bezpieczeństwa |
-| Rozrost DAG i liczba kluczy | Limity MVP; wydajność i checkpointy do opracowania |
-| Unieważnienia certyfikatów | Wymagana polityka odświeżania zaufania |
-| Anonimowość | Brak: jawny DAG ujawnia historię |
-| Emisja i wymienialność | Testowy emitent, prawdziwe PLN poza zakresem |
+| Rozrost DAG | Ograniczony `max_depth` i odświeżaniem |
+| Prywatność | Jawny DAG ujawnia kwoty i `wallet_id`; anonimowość poza zakresem |
+| Emisja i wymienialność | Testowy emitent; prawdziwe środki poza zakresem |
 | Formalna weryfikacja | Niezrealizowana; zalecane TLA+/PlusCal i niezależny audyt |
 
-## 17. Źródła techniczne
+**iOS (plan rozwoju, bez równoważnej gwarancji w MVP):** Secure Enclave zapewnia klucze nieeksportowalne, ale publiczne API nie oferuje kluczy z limitem użyć. Kandydat na zamiennik: licznik w asercjach App Attest — reguła ciągłości licznika w łańcuchu wydań portfela pozwalałaby wykryć rozwidlenie offline. Wymaga potwierdzenia, że licznik jest odporny na przywrócenie stanu. Emulacja karty NFC na iPhonie jest możliwa w EOG od iOS 17.4 po uzyskaniu uprawnienia HCE od Apple.
 
-- [Android KeyGenParameterSpec.Builder](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder) — setMaxUsageCount, StrongBox, attestation challenge.
-- [Android Key Attestation](https://developer.android.com/privacy-and-security/security-key-attestation) — walidacja łańcucha, root CA i statusy odwołań.
-- [AOSP Key and ID attestation](https://source.android.com/docs/security/features/keystore/attestation) — schemat AuthorizationList.
+**Aspekty prawne (nie stanowią porady prawnej):** MVP operuje wyłącznie walutą testową. Docelowo bony gminne w zamkniętym kręgu uczestników (gmina, zarejestrowani mieszkańcy, sklepy, dostawcy) wymagają analizy pod kątem ustawy o usługach płatniczych, w tym wyłączenia dla instrumentów o ograniczonym zasięgu, oraz RODO (rejestr portfeli u emitenta). Wydawanie wymienialnego pieniądza elektronicznego wymagałoby zezwolenia KNF.
+
+---
+
+## 25. Powiązane rozwiązania
+
+| Rozwiązanie | Podobieństwo | Różnica względem OTC |
+|---|---|---|
+| UPI Lite X (Indie, NPCI) | Płatności NFC telefon–telefon bez Internetu, niskie limity | Portfel związany z bankiem; brak przekazywania dalej offline w modelu UTXO z atestacją |
+| Offline e-CNY (Chiny) | Płatności offline NFC, limity kwoty i liczby transakcji | Portfele sprzętowe i infrastruktura banku centralnego |
+| Cyfrowe euro offline (EBC, w przygotowaniu) | Płatności offline z wykorzystaniem bezpiecznego sprzętu telefonu | Wymaga dostępu do wbudowanego secure elementu lub eSIM; harmonogram wieloletni |
+| Crunchfish Digital Cash | SDK płatności offline, kolejne płatności offline | Rozwiązanie komercyjne, zamknięte |
+| G+D Filia Unplugged | Tokeny offline, kolejne płatności, karty i portfele sprzętowe | Oparte na dedykowanym sprzęcie |
+| PayOff (ETH Zurich) | Płatności offline z ochroną przed awarią secure elementu i wykrywaniem oszustw | Projekt akademicki CBDC z naciskiem na prywatność |
+
+OTC wyróżnia: wykorzystanie dostępnego dla każdej aplikacji mechanizmu kluczy z limitem użyć zamiast dostępu do secure elementu, atestacja jako dowód dla odbiorcy, przekazywanie wartości dalej offline oraz rozsyłanie odwołań przy okazji płatności — w zastosowaniu do bonów kryzysowych.
+
+---
+
+## 26. Źródła techniczne
+
+- [Android KeyGenParameterSpec.Builder](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder) — `setMaxUsageCount`, StrongBox, challenge atestacji, właściwości urządzenia.
+- [Android Key Attestation](https://developer.android.com/privacy-and-security/security-key-attestation) — walidacja łańcucha, korzenie, odwołania.
+- [AOSP Key and ID attestation](https://source.android.com/docs/security/features/keystore/attestation) — schemat `AuthorizationList`.
 - [Android Keystore](https://developer.android.com/privacy-and-security/keystore).
-- [RFC 8949 — CBOR](https://www.rfc-editor.org/rfc/rfc8949).
+- [Nearby Connections](https://developers.google.com/nearby/connections/overview).
+- [RFC 8949 — CBOR](https://www.rfc-editor.org/rfc/rfc8949) (wersja docelowa kodowania).
 - [NIST FIPS 186-5 — Digital Signature Standard](https://csrc.nist.gov/pubs/fips/186-5/final).
-- [Noise Protocol Framework](https://noiseprotocol.org/noise.html).
-- [PayOff](https://arxiv.org/abs/2408.06956) — pokrewna koncepcja płatności offline, nie identyczny protokół.
+- [Noise Protocol Framework](https://noiseprotocol.org/noise.html) (transport docelowy).
+- [PayOff: A Regulated CBDC with Private Offline Payments](https://arxiv.org/abs/2408.06956).
+- [UPI Lite X — NPCI](https://www.npci.org.in/what-we-do/upi-lite/upi-lite-x/product-overview).
+- [EBC — standardy dla offline'owego cyfrowego euro](https://www.ecb.europa.eu/press/intro/news/html/ecb.mipnews260818.en.html).
+- [G+D Filia Unplugged](https://www.gi-de.com/en/currency-technology/digital-currency-ecosystem/offline-digital-payment).
+- [Apple — HCE w EOG](https://developer.apple.com/support/hce-transactions-in-apps).
 
-**Wniosek:** OneTimeCash wykorzystuje sprzętowe ograniczenie jednorazowego podpisu jako lokalne źródło prawdy o możliwości wydania. Nie jest gotowym, udowodnionym bezpiecznym systemem finansowym. Najpierw należy przeprowadzić hardware spike; negatywny wynik oznacza konieczność zmiany modelu bezpieczeństwa, nie obejścia przez programowy limit.
+**Wniosek:** OneTimeCash wykorzystuje sprzętowe ograniczenie jednorazowego podpisu jako lokalne źródło prawdy o możliwości wydania, a rozliczenie z wykrywaniem konfliktów, odwołania rozsyłane offline i limity ryzyka jako drugą i trzecią linię obrony. Nie jest gotowym, udowodnionym bezpiecznym systemem finansowym. Negatywny wynik testu sprzętu dla danego modelu oznacza wyłączenie tego modelu, a nie obejście przez programowy limit.
