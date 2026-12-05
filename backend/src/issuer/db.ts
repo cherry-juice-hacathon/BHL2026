@@ -1,0 +1,44 @@
+import {DatabaseSync} from 'node:sqlite';
+import {Config} from './config';
+import {check,encode} from '../protocol/cbor';
+import {sha} from '../protocol/crypto';
+export class LedgerDb{
+ readonly sql:DatabaseSync;
+ constructor(cfg:Config){this.sql=new DatabaseSync(cfg.database);this.sql.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+ this.sql.exec(`
+ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY,v TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS wallets(id TEXT PRIMARY KEY,spki BLOB NOT NULL UNIQUE,cert BLOB NOT NULL,name TEXT NOT NULL,revoked INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS registration(challenge TEXT PRIMARY KEY,spki BLOB NOT NULL,name TEXT NOT NULL,expires INTEGER NOT NULL,used INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS mint_requests(wallet TEXT NOT NULL,request TEXT NOT NULL,amount TEXT NOT NULL,challenge BLOB NOT NULL,expires INTEGER NOT NULL,body BLOB,result BLOB,PRIMARY KEY(wallet,request));
+ CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY,kind TEXT NOT NULL,body BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS coins(id TEXT PRIMARY KEY,origin TEXT NOT NULL,wallet TEXT NOT NULL,key_id TEXT NOT NULL,amount TEXT NOT NULL,output BLOB NOT NULL,hardware TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS coins_wallet ON coins(wallet);
+ CREATE TABLE IF NOT EXISTS issuer_keys(key_id TEXT PRIMARY KEY,mint TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS spends(coin TEXT PRIMARY KEY,spend TEXT NOT NULL,kind TEXT NOT NULL,evidence BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS conflict_spends(coin TEXT NOT NULL,spend TEXT NOT NULL,kind TEXT NOT NULL,evidence BLOB NOT NULL,PRIMARY KEY(coin,spend));
+ CREATE TABLE IF NOT EXISTS links(parent TEXT NOT NULL,child TEXT NOT NULL,PRIMARY KEY(parent,child));
+ CREATE TABLE IF NOT EXISTS quarantine(coin TEXT PRIMARY KEY,reason TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS online_results(id TEXT PRIMARY KEY,kind TEXT NOT NULL,coin TEXT NOT NULL,wallet TEXT NOT NULL,entry BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS policies(id TEXT PRIMARY KEY,body BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS trust(version INTEGER PRIMARY KEY,package BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS disabled_models(brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL,PRIMARY KEY(brand,model,profile));
+ CREATE TABLE IF NOT EXISTS revoked_models(brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL,PRIMARY KEY(brand,model,profile));
+ CREATE TABLE IF NOT EXISTS revoked_serials(serial TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,body TEXT NOT NULL,created INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS chunks(hash TEXT NOT NULL,part INTEGER NOT NULL,count INTEGER NOT NULL,body BLOB NOT NULL,created INTEGER NOT NULL,PRIMARY KEY(hash,part));
+ CREATE TABLE IF NOT EXISTS reports(hash TEXT PRIMARY KEY,wallet TEXT NOT NULL,body BLOB NOT NULL,result BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS issuance(wallet TEXT PRIMARY KEY,total TEXT NOT NULL);
+ `);
+ // Reject silent changes to the historical verification inputs. Revocations are DB rows.
+ const qualification=sha(Buffer.from(JSON.stringify({
+ roots:cfg.attestation.roots.map(r=>sha(r).toString('hex')).sort(),
+ models:cfg.attestation.models.map(m=>JSON.stringify([m.brand,m.model,m.profile,m.newKeys,m.qualified])).sort(),
+ minPatch:cfg.attestation.minPatch,experimental:cfg.attestation.allowExperimental,
+ skew:cfg.attestation.skewSeconds,policy:encode(cfg.policy).toString('hex')
+ }))).toString('hex');
+ this.tx(()=>{for(const [k,v] of [['network',cfg.network.toString('hex')],['issuer',cfg.spki.toString('hex')],['mode',cfg.attestation.mock?'MOCK':'TEST'],['qualification',qualification]]){const old=this.get('SELECT v FROM meta WHERE k=?',k);check(!old||old.v===v,'Database belongs to another issuer/network');this.run('INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)',k,v);}});}
+ tx<T>(fn:()=>T):T{this.sql.exec('BEGIN IMMEDIATE');try{const x=fn();this.sql.exec('COMMIT');return x;}catch(e){this.sql.exec('ROLLBACK');throw e;}}
+ get(q:string,...v:(string|number|Buffer|null)[]):any{return this.sql.prepare(q).get(...v);}
+ all(q:string,...v:(string|number|Buffer|null)[]):any[]{return this.sql.prepare(q).all(...v);}
+ run(q:string,...v:(string|number|Buffer|null)[]){return this.sql.prepare(q).run(...v);}
+}
