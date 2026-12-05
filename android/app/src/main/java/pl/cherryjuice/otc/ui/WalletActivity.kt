@@ -70,6 +70,10 @@ class WalletActivity:Activity() {
     private var page=Page.HOME
     private var connectionToken:String?=null
     private var observedOnline:Boolean?=null
+    private var foregroundActive=false
+    private var lastNetworkOnline=false
+    private var pendingIssuerSync=false
+    private var activationWaitingForNetwork=false
     private var networkCallback:ConnectivityManager.NetworkCallback?=null
     private lateinit var shell:LinearLayout
     private var step=Step.WELCOME
@@ -87,6 +91,7 @@ class WalletActivity:Activity() {
             step=Step.entries.firstOrNull{it.name==state.getString("step")}?:Step.WELCOME
             page=Page.entries.firstOrNull{it.name==state.getString("page")}?:Page.HOME
             securityAccepted=state.getBoolean("security")
+            activationWaitingForNetwork=state.getBoolean("activationWaitingForNetwork")
             draftName=state.getString("name","")
         }
         window.setDecorFitsSystemWindows(false)
@@ -103,12 +108,14 @@ class WalletActivity:Activity() {
                 button("Spróbuj ponownie"){recreate()}
             }
         }
+        afterWork()
     }
 
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("step",step.name);outState.putString("page",page.name)
         outState.putBoolean("security",securityAccepted)
+        outState.putBoolean("activationWaitingForNetwork",activationWaitingForNetwork)
         outState.putString("name",draftName)
     }
     private fun dp(value:Int)=(value*resources.displayMetrics.density+0.5f).toInt()
@@ -579,6 +586,7 @@ class WalletActivity:Activity() {
     private fun secure()=getSystemService(KeyguardManager::class.java)?.isDeviceSecure==true
     private fun goStep(destination:Step) {
         hardwareCheck?.cancel();hardwareCheck=null
+        if(destination!=Step.ISSUER)activationWaitingForNetwork=false
         step=destination
         renderSetup(setup.config(),"")
     }
@@ -728,7 +736,7 @@ class WalletActivity:Activity() {
                 button("Kontynuuj") {
                     if(!secure())status.text="Ustaw PIN, wzór lub hasło blokady ekranu."
                     else if(!securityAccepted)status.text="Potwierdź zapoznanie się z ostrzeżeniem."
-                    else { goStep(Step.ISSUER); if(online())activateNewWallet() }
+                    else { goStep(Step.ISSUER); activateNewWallet() }
                 }
                 button("Wróć",true){goStep(Step.PROFILE)}
             }
@@ -743,6 +751,12 @@ class WalletActivity:Activity() {
         }
     }
     private fun activateNewWallet() {
+        if(!online()) {
+            activationWaitingForNetwork=true
+            status.text="Połącz się z Internetem. Aktywacja rozpocznie się automatycznie."
+            return
+        }
+        activationWaitingForNetwork=false
         launchAction("Łączenie z UnplugPay…") {
             require(online()){"Połącz się z Internetem"}
             require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
@@ -795,6 +809,7 @@ class WalletActivity:Activity() {
                 previousButtons.forEach { (button,enabled)->if(button in buttons)button.isEnabled=enabled }
             }
         }
+        afterWork()
     }
     private suspend fun useRadio(receiver:Boolean,action:suspend(TransportSession)->String):String {
         require(permissions()) { "Brak uprawnień komunikacji w pobliżu" }
@@ -974,6 +989,7 @@ class WalletActivity:Activity() {
     }
     override fun onStart() {
         super.onStart()
+        foregroundActive=true
         val manager=getSystemService(ConnectivityManager::class.java)?:return
         val callback=object:ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network:Network,capabilities:NetworkCapabilities)=refreshConnectivity()
@@ -982,13 +998,50 @@ class WalletActivity:Activity() {
         runCatching { manager.registerDefaultNetworkCallback(callback) }.onSuccess { networkCallback=callback }
         refreshConnectivity()
     }
+    private fun afterWork() {
+        work?.invokeOnCompletion {
+            scope.launch { yield(); drainNetworkTasks() }
+        }
+    }
+
+    private fun drainNetworkTasks() {
+        if(!foregroundActive || work?.isActive==true)return
+        val wallet=runtime
+        if(wallet==null) {
+            if(activationWaitingForNetwork && step==Step.ISSUER && securityAccepted &&
+                setup.config()==null && online())activateNewWallet()
+            return
+        }
+        if(justRegistered)return
+        if(pendingIssuerSync && online()) {
+            pendingIssuerSync=false
+            val config=setup.config()
+            // Never silently upload an existing wallet to a different issuer.
+            if(config!=null && IssuerDeployment.matches(config)) {
+                launchAction("Synchronizacja portfela…") {
+                    val uploaded=IssuerSync(this@WalletActivity,wallet,IssuerHttpClient(config.url)).run()
+                    if(uploaded)"Zsynchronizowano zaufanie i raport rozliczeniowy"
+                    else "Zsynchronizowano pakiet zaufania"
+                }
+                return
+            }
+        }
+        if(observedOnline!=online() && page in listOf(Page.HOME,Page.FUNDS,Page.SETTLEMENT))
+            navigate(page)
+    }
+
     private fun refreshConnectivity() {
         runOnUiThread {
-            if(runtime!=null && work?.isActive!=true && observedOnline!=online() &&
-                page in listOf(Page.HOME,Page.FUNDS,Page.SETTLEMENT))navigate(page)
+            if(!foregroundActive)return@runOnUiThread
+            val connected=online()
+            if(connected && !lastNetworkOnline)pendingIssuerSync=true
+            lastNetworkOnline=connected
+            drainNetworkTasks()
         }
     }
     override fun onStop() {
+        foregroundActive=false
+        lastNetworkOnline=false
         networkCallback?.let { callback ->
             runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
         }
