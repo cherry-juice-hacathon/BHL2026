@@ -3,7 +3,26 @@ package pl.cherryjuice.otc.attestation
 import java.math.BigInteger
 import java.security.cert.X509Certificate
 
-enum class HardwareProfile(val securityLevel: Int) { TEE(1), STRONGBOX(2) }
+enum class HardwareProfile(val securityLevel: Int) {
+    TEE(1), STRONGBOX(2);
+
+    companion object {
+        /** Every candidate must independently pass the supplied security checks. */
+        fun strongestPassing(test: (HardwareProfile) -> Unit): HardwareProfile? {
+            for (profile in listOf(STRONGBOX, TEE)) {
+                try {
+                    test(profile)
+                    return profile
+                } catch (e: java.util.concurrent.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Ineligible hardware candidate; never fall back to software.
+                }
+            }
+            return null
+        }
+    }
+}
 enum class ProofAge { NEW_KEY, HISTORICAL, READY_VALIDATED }
 
 data class ModelProfile(val brand: String, val model: String, val profile: HardwareProfile)
