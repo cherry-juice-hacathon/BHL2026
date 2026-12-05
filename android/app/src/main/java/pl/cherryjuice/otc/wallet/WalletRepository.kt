@@ -314,6 +314,39 @@ class WalletRepository internal constructor(
         result
     }
     /** Release capacity only, never release the offer-to-transaction binding. */
+    /** A local record for explicit, authenticated delivery retry, including ACK-only recovery. */
+    data class IncomingRecovery(val txId:Bytes,val amount:ULong,val accepted:Boolean)
+
+    fun incomingRecoveries():List<IncomingRecovery> = db.write { d ->
+        val result=mutableListOf<IncomingRecovery>()
+        d.rows("SELECT p.tx_id,p.amount FROM prepared p LEFT JOIN inbox i ON i.tx_id=p.tx_id WHERE i.tx_id IS NULL ORDER BY p.tx_id") { c ->
+            result.add(IncomingRecovery(c.getString(0).idBytes(),c.getString(1).toULong(),false))
+        }
+        // Already accepted payments may still need a retransmitted ACK. Not pending credits.
+        d.rows("SELECT i.tx_id,c.amount FROM inbox i JOIN coins c ON c.id=i.coin_id ORDER BY i.tx_id") { c ->
+            result.add(IncomingRecovery(c.getString(0).idBytes(),c.getString(1).toULong(),true))
+        }
+        result
+    }
+
+    /** Local transaction journal, not a reconstruction from the current UTXO balance. */
+    data class PaymentHistoryRow(val txId:Bytes,val amount:ULong,val incoming:Boolean,val state:String,
+                                 val peer:String,val recordedAt:Long?)
+
+    fun paymentHistory():List<PaymentHistoryRow> = db.write { d ->
+        val result=mutableListOf<PaymentHistoryRow>()
+        d.rows("SELECT t.id,t.body,t.state,t.peer,h.created_at FROM transfers t LEFT JOIN payment_history_time h ON h.tx_id=t.id AND h.direction='OUT'") { c ->
+            result.add(PaymentHistoryRow(c.getString(0).idBytes(),txBody(c.getBlob(1)).outputs.first().amount,
+                false,c.getString(2),c.getString(3),if(c.isNull(4))null else c.getLong(4)))
+        }
+        d.rows("SELECT i.tx_id,c.amount,c.state,i.peer,h.created_at FROM inbox i JOIN coins c ON c.id=i.coin_id LEFT JOIN payment_history_time h ON h.tx_id=i.tx_id AND h.direction='IN'") { c ->
+            result.add(PaymentHistoryRow(c.getString(0).idBytes(),c.getString(1).toULong(),true,
+                if(c.getString(2)=="QUARANTINED")"QUARANTINED" else "ACCEPTED",c.getString(3),
+                if(c.isNull(4))null else c.getLong(4)))
+        }
+        result.sortedWith(compareByDescending<PaymentHistoryRow>{it.recordedAt?:Long.MIN_VALUE}.thenBy{it.txId.hex()})
+    }
+
     fun expireReservations():Int=db.write { d ->
         d.update("prepared",values("state" to "EXPIRED"),"state='RESERVED' AND expires<=?",arrayOf(System.currentTimeMillis().toString()))
     }
