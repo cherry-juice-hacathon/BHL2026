@@ -91,7 +91,6 @@ class WalletActivity:Activity() {
         savedInstanceState?.let { state ->
             step=Step.entries.firstOrNull{it.name==state.getString("step")}?:Step.WELCOME
             page=Page.entries.firstOrNull{it.name==state.getString("page")}?:Page.HOME
-            profileChoice=HardwareProfile.entries.firstOrNull{it.name==state.getString("profile")}
             securityAccepted=state.getBoolean("security")
             draftName=state.getString("name","")
             draftUrl=state.getString("url","")
@@ -117,7 +116,7 @@ class WalletActivity:Activity() {
 
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString("step",step.name);outState.putString("profile",profileChoice?.name);outState.putString("page",page.name)
+        outState.putString("step",step.name);outState.putString("page",page.name)
         outState.putBoolean("security",securityAccepted)
         outState.putString("name",draftName);outState.putString("url",draftUrl)
         outState.putString("network",draftNetwork);outState.putString("issuer",draftIssuer)
@@ -608,6 +607,25 @@ class WalletActivity:Activity() {
         val preflight=ActivationPreflight(secure())
         return preflight.selectStrongest { preflight.probe(this,it) }
     }
+    private suspend fun registerChecked():String {
+        try {
+            runtime=setup.register { profile ->
+                withContext(Dispatchers.Main.immediate) {
+                    if(profileChoice==profile && secure()) true
+                    else {
+                        val evidence=ActivationPreflight(secure()).probe(this@WalletActivity,profile)
+                        if(evidence==UsageLimitEvidence.INVALID) false
+                        else { profileChoice=profile;true }
+                    }
+                }
+            }
+        } catch(_:ProbeInterrupted) {
+            currentCoroutineContext().ensureActive()
+            return "Sprawdzenie telefonu przerwane. Spróbuj ponownie."
+        }
+        justRegistered=true
+        return "Portfel zarejestrowany"
+    }
     private fun renderSetup(c:SetupConfig?,message:String) {
         if(c!=null) {
             screen(true)
@@ -622,7 +640,7 @@ class WalletActivity:Activity() {
                 launchAction("Rejestrowanie…") {
                     require(online()){"Połącz się z Internetem"}
                     require(secure()){"Ustaw bezpieczną blokadę ekranu"}
-                    runtime=setup.register();justRegistered=true;"Portfel zarejestrowany"
+                    registerChecked()
                 }
             }
             button("Ustaw blokadę ekranu",true){openSecuritySettings()}
@@ -752,7 +770,7 @@ class WalletActivity:Activity() {
                             Bytes.of(Base64.decode(draftIssuer.trim(),Base64.DEFAULT)),
                             draftName.trim(),profile,patch.toInt(),true)
                         withContext(Dispatchers.IO){setup.configure(conf)}
-                        runtime=setup.register();justRegistered=true;"Portfel zarejestrowany"
+                        registerChecked()
                     }
                 }
                 button("Wróć",true){goStep(Step.SECURITY)}
