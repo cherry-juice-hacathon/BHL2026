@@ -212,6 +212,10 @@ refresh_id  = H(C(["OTC/REFRESH-ID/v1", refresh_body]))
 redeem_msg  = C(["OTC/REDEEM/v1", redeem_id, coin_id])
 refresh_msg = C(["OTC/REFRESH/v1", refresh_id, coin_id])
 ack_msg     = C(["OTC/ACK/v1", session_id, tx_id, coin_id])     // podpis kluczem portfela; bieżąca sesja, także przy wznowieniu
+session_auth_msg = C(["OTC/SESSION-AUTH/v1", network_id, session_id, wallet_id_A, wallet_id_B, role])
+ready_msg   = C(["OTC/READY/v1", ready_body])                 // podpis portfela B, potwierdzenie przygotowania
+resume_msg  = C(["OTC/RESUME/v1", network_id, session_id, original_session_id, tx_id, coin_id, wallet_id_A, wallet_id_B])
+settlement_msg = C(["OTC/SETTLEMENT/v1", H(C(report_body))]) // podpis portfela nad pełnym raportem
 reg_msg     = C(["OTC/REGISTER/v1", reg_challenge, wallet_spki]) // dowód posiadania klucza portfela
 trust_msg   = C(["OTC/TRUST-SIGN/v1", trust_id])                  // podpis emitenta pakietu zaufania
 bind_msg    = C(["OTC/BIND/v1", key_binding_body])               // powiązanie klucza monety z portfelem
@@ -360,13 +364,45 @@ RefreshBody {
   new_owner_binding: KeyBinding    // nowy klucz powiązany z portfelem
   nonce: bytes32
 }
-SettlementReport {                 // przesyłany w częściach, z limitami serwera (§11)
+SessionContext {
+  nonce_A: bytes32
+  nonce_B: bytes32
+  auth_token: string
+  endpoint_id_A: string
+  endpoint_id_B: string
+}
+ReadyBody {
+  version: 1
+  network_id: bytes32
+  original_session: SessionContext
+  tx_id: bytes32
+  coin_id: bytes32
+  offer_id: bytes32
+  payer_wallet_id: bytes32
+  receiver_wallet_id: bytes32
+}
+ReadyReceipt { body: ReadyBody, signature: bytes }  // podpis portfela B nad ready_msg
+ResumeBody {
+  version: 1
+  network_id: bytes32
+  session_id: bytes32
+  original_session_id: bytes32
+  tx_id: bytes32
+  coin_id: bytes32
+  payer_wallet_id: bytes32
+  receiver_wallet_id: bytes32
+}
+Resume { body: ResumeBody, signature: bytes }        // podpis portfela A nad resume_msg
+SettlementBody {                    // przesyłany w częściach, z limitami serwera (§11)
+  version: 1
+  network_id: bytes32
   wallet_cert: WalletCert
   bundle: ProofBundle
   redeems: array<{body: RedeemBody, signature: bytes}>     // podpis kluczem monety
   refreshes: array<{body: RefreshBody, signature: bytes}>  // podpis kluczem monety
   known_trust_version: uint
 }
+SettlementReport { body: SettlementBody, signature: bytes } // podpis portfela nad settlement_msg
 ```
 
 Własność i kwota wynikają z podpisanego dokumentu pochodzenia. Każde wejście wskazuje istniejące wyjście, a nie lokalne saldo. Każde wyjście ma świeży klucz. Odrzucamy ponowne użycie klucza w dostępnym grafie; globalnej świeżości nie można dowieść offline. Jeśli oszust przypisze ten sam klucz do różnych monet, podpis powiązany z konkretnym wejściem nie pozwoli wydać obu tym samym podpisem; może jednak zablokować własne środki. Identyczny `coin_id` wolno zaliczyć tylko raz.
@@ -563,6 +599,8 @@ sequenceDiagram
     Note over A,B: Oba ekrany pokazują ten sam token — użytkownicy porównują i akceptują
     A->>B: HELLO: wersja, profil, nonce_A, trust_version, wallet_cert_A
     B-->>A: HELLO: wersja, profil, nonce_B, trust_version, wallet_cert_B
+    A->>B: SESSION_AUTH (podpis portfela A)
+    B-->>A: SESSION_AUTH (podpis portfela B)
     Note over A,B: Wymiana nowszego pakietu zaufania, jeśli jedna strona ma starszy
     B->>HB: Generuj SK_B, limit 1, challenge sesji
     HB-->>B: PK_B + KeyProof
@@ -574,9 +612,9 @@ sequenceDiagram
     A->>A: KeyBinding PK_A2 kluczem portfela A
     A->>A: Dobór monet, zbuduj tx: 100 → 30 + 70
     A->>B: PAYMENT_PREPARE: niepodpisane tx_body + komplet dowodów
-    B->>B: Pełna walidacja bez podpisów nowej transakcji
-    B-->>A: READY: tx_id
-    A->>A: Zapisz niezmienny intent, zarezerwuj wszystkie wejścia
+    B->>B: Walidacja, trwały zapis dowodów i rezerwacja limitu salda
+    B-->>A: READY: podpisane potwierdzenie przygotowania
+    A->>A: Zweryfikuj READY, zapisz receipt i niezmienny intent, zarezerwuj wejścia
     loop Dla każdego wejścia
         A->>HA: Autoryzacja użytkownika i podpis spend_msg
         HA-->>A: SIG_A, budżet SK_A = 0
@@ -585,7 +623,7 @@ sequenceDiagram
     A->>A: Walidacja własnej tx, atomowy zapis tx, podpisu, dowodów, wejścia i outboxu
     Note over A: Reszta 70,00 dostępna od razu, bez czekania na ACK
     A->>B: PAYMENT_PACKAGE: podpisy wejść dla zaakceptowanego tx_id
-    B->>B: Weryfikacja podpisów, atomowy zapis UTXO
+    B->>B: Weryfikacja podpisów i ponowna kontrola stanu; atomowy zapis UTXO i inbox
     B-->>A: ACK podpisany kluczem portfela B
     A->>A: Oznacz płatność jako dostarczoną
     Note over A,B: Brak Internetu i zewnętrznej autoryzacji
@@ -596,6 +634,7 @@ sequenceDiagram
 - Odbiorca rozgłasza usługę Nearby; płacący ją wykrywa. Strategia `P2P_POINT_TO_POINT`.
 - Nearby szyfruje kanał i udostępnia token uwierzytelniający połączenia. **Porównanie tokenu jest obowiązkowe:** oba ekrany wyświetlają token, a aplikacja akceptuje połączenie dopiero po potwierdzeniu zgodności przez użytkownika (odpowiednik SAS); tego kroku nie da się pominąć. Sama bliskość radiowa nie dowodzi tożsamości strony.
 - `session_id = H(C(["OTC/SESSION/v1", nonce_A, nonce_B, auth_token, endpoint_id_A, endpoint_id_B]))`.
+- Po `HELLO` obie strony weryfikują autentyczność certyfikatu partnera (podpis emitenta, wersja, sieć) i podpis `SESSION_AUTH` nad `session_auth_msg` kluczem z jego certyfikatu. Wiadomość wiąże bieżący `session_id`, oba `wallet_id` i rolę (1 = A, 2 = B); role i kolejność są ustalone według ról płatności, nie kolejności połączenia. Bez dowodu posiadania klucza nie ma sesji protokołu. Sam `WalletCert` ani token Nearby nie uwierzytelniają portfela. Odwołanie portfela blokuje nowe płatności, ale nie odczyt wcześniej zapisanej akceptacji (§9). `TRUST_SYNC` stosujemy przed nową płatnością.
 - B generuje świeży klucz po otrzymaniu `nonce_A`. `challenge = H(C(["OTC/KEY/v1", network_id, session_id, role, nonce_A, nonce_B, slot]))`. `role` rozróżnia receiver/change, `slot` — numer generowanego klucza.
 - Oferta zawiera `session_id`, `network_id`, kwotę, nonce, `owner_spki`, `KeyProof`, `receiver_wallet_id` i jest podpisana kluczem portfela B wraz z jego `WalletCert`.
 - A sprawdza: certyfikat portfela B (wystawiony przez emitenta, nieodwołany), podpis oferty i powiązania klucza, atestację klucza monety, limity. Atestacja nie dowodzi, że klucz nie został już zużyty; złośliwy odbiorca może spalić własne środki.
@@ -612,11 +651,15 @@ Dzięki temu emitent po rozliczeniu jednoznacznie przypisuje każdą monetę do 
 
 **Co dowodzi powiązanie:** podpis `KeyBinding` dowodzi zgody danego portfela na przypisanie klucza monety, a nie tego, że oba klucze fizycznie znajdują się na tym samym telefonie. Atestacja nie identyfikuje urządzenia (§11), więc w MVP nie wiążemy klucza portfela z urządzeniem klucza monety.
 
-**Zakres odwołania portfela:** odwołany portfel nie może otrzymać nowego wyjścia ani wydać swoich monet w nowej płatności. Jego wcześniejsze transakcje w historii innych monet pozostają ważne; sporne monety i ich potomków obejmuje kwarantanna (`quarantined_coins`).
+**Zakres odwołania portfela:** odwołany portfel nie może otrzymać nowego wyjścia ani wydać swoich monet w nowej płatności. Samo uwierzytelnienie sesji i potwierdzenie istniejącego zapisu w inbox pozostają możliwe, ale nie pozwalają zaliczyć nowych środków. Jego wcześniejsze transakcje w historii innych monet pozostają ważne; sporne monety i ich potomków obejmuje kwarantanna (`quarantined_coins`).
 
 ### 8.2 Przygotowanie i podział
 
-A automatycznie dobiera monety i tworzy nowy klucz dla reszty. `TxBody` obejmuje wszystkie wejścia, wyjścia, `offer_id`, `nonce` i `network_id`. Przed `READY` A przekazuje niepodpisane `tx_body` z kompletem dowodów: historią wszystkich wejść, ofertą, atestacjami i powiązaniami nowych wyjść oraz politykami. B wykonuje pełną walidację z §9 z wyjątkiem brakujących podpisów nowej transakcji i dopiero wtedy potwierdza `tx_id` w `READY`. Niepoprawne wejście lub za duży dowód są więc odrzucane, zanim A zużyje jakikolwiek klucz. Po `READY` A podpisuje dokładnie zaakceptowany `tx_id`, a `PAYMENT_PACKAGE` uzupełnia tylko podpisy. `READY` nie stanowi płatności.
+A automatycznie dobiera monety i tworzy nowy klucz dla reszty. Przed `READY` A przekazuje niepodpisane `tx_body` z kompletem dowodów: historią wszystkich wejść, ofertą, atestacjami i powiązaniami nowych wyjść oraz politykami. B wykonuje pełną walidację z §9 z wyjątkiem brakujących podpisów przyjmowanej transakcji; liczy także górną granicę rozmiaru kompletnej paczki wraz z podpisami i potwierdzeniem READY. B trwale zapisuje przygotowanie i rezerwuje limit salda przed wysłaniem podpisanego `ReadyReceipt`. A weryfikuje podpis B, wszystkie identyfikatory i kontekst, zapisuje receipt wraz z pełnym dowodem i dopiero wtedy zużywa klucze. Po `READY` A podpisuje dokładnie zaakceptowany `tx_id`; zwykły `PAYMENT_PACKAGE` uzupełnia podpisy. `READY` nie stanowi płatności ani bezwarunkowej gwarancji akceptacji — nowe odwołania, konflikty i zmiany stanu mogą ją zablokować (§9).
+
+**Rezerwacja odbiorcy (MVP).** Dla nowego `tx_id` B w jednej trwałej transakcji SQLite sprawdza aktualny stan, zapisuje kanoniczne body, pełny graf, ofertę, kontekst pierwotnej sesji i podpisane potwierdzenie oraz rezerwuje kwotę. Warunek: `heldBalance + reservedOther + amount <= hold_max`. `heldBalance` to wszystkie własne przyjęte niewydane UTXO (także zablokowane do podpisu i o niepewnym stanie; nie liczymy ponownie już trwale wydanych wejść); rezerwacje wpływów nie są saldem i są liczone osobno. Jedna rezerwacja na `tx_id`, jedna aktywna oferta/klucz odbioru na jedną transakcję; powtórzenie nie zwiększa rezerwacji. Wszystkie operacje wpływające na ten warunek, w tym emisja/import, reszta, kwarantanna i aktualizacja zaufania, używają tej samej serializacji lokalnej (§9, §16).
+
+Rezerwacja może zostać zwolniona po anulowaniu lub po lokalnym czasie oczekiwania (MVP: 5 minut nieaktywności, konfigurowalne ograniczenie zasobów, nie ważność pieniądza). Nie usuwamy przez to przygotowania, receipt, oferty ani klucza odbioru. Przy restarcie odczytujemy trwałe przygotowania; jeśli nie można wiarygodnie odtworzyć timera, zwalniamy rezerwację, nie uznajemy transakcji za anulowaną. Wznowienie może odzyskać rezerwację, jeśli stan na to pozwala. Nadawca nie odzyskuje zużytego klucza ani środków po timeout. Ograniczamy liczbę i rozmiar aktywnych przygotowań na portfel; dane dowodowe można archiwizować, ale nie kasujemy nierozliczonego klucza odbioru. Utrata danych/klucza telefonu poza zwykłym restartem pozostaje poza gwarancją MVP.
 
 ```mermaid
 flowchart LR
@@ -635,9 +678,9 @@ Suma wejść równa się sumie wyjść. Każde wyjście ma deterministyczny `coi
 
 - Przed podpisem A weryfikuje całą transakcję, trwale zapisuje niezmienny intent i rezerwuje wszystkie wejścia. Keystore podpisuje `spend_msg` kolejno dla każdego wejścia, a każdy uzyskany podpis jest od razu trwale zapisywany. Sprzęt nie kontroluje kwoty ani semantyki transakcji — robi to weryfikator odbiorcy. Jednorazowość egzekwuje sprzęt.
 - Po podpisie A wykonuje pełną lokalną walidację własnej transakcji i atomowo zapisuje transakcję, podpis, dowody, stan wydanego wejścia i outbox. Od tej chwili **reszta jest dostępna** — także do dalszego wydania offline — niezależnie od ACK odbiorcy.
-- B weryfikuje cały dowód przed `READY` (§8.2), a po otrzymaniu `PAYMENT_PACKAGE` sprawdza podpisy wejść, atomowo zapisuje transakcję oraz własne UTXO i dopiero wtedy odsyła ACK. ACK jest podpisany **kluczem portfela B — nigdy kluczem monety**, bo zużyłoby to budżet dalszego wydania.
+- B weryfikuje cały dowód i rezerwuje limit przed `READY` (§8.2), a po otrzymaniu `PAYMENT_PACKAGE` sprawdza podpisy wejść, ponownie sprawdza warunki zależne od stanu i w jednej trwałej transakcji zapisuje dowody, własne UTXO, inbox i zwalnia rezerwację; dopiero potem odsyła ACK. ACK jest podpisany **kluczem portfela B — nigdy kluczem monety**, bo zużyłoby to budżet dalszego wydania.
 - ACK potwierdza wyłącznie dostarczenie płatności. Jego brak nie unieważnia transakcji ani nie odblokowuje starego wejścia; A ponawia dostarczenie identycznej paczki. Podpisana, niedostarczona płatność jest wydana — środki nie są odtwarzane po upływie czasu, braku ACK ani braku zgłoszenia przez odbiorcę (§14).
-- **Ponowienie:** `RESUME` albo ponownie wysłana paczka są obsługiwane przed walidacją nowej płatności (`receivePayment`, §9). Odbiorca odczytuje zapisaną akceptację identycznego `tx_id`, sprawdza `coin_id` i uwierzytelniony portfel nadawcy i podpisuje ACK w kontekście bieżącej sesji (`ack_msg` z bieżącym `session_id`), bez ponownego zaliczenia. Zmiana polityki, limitów lub odwołań po pierwszej akceptacji nie blokuje więc potwierdzenia.
+- **Ponowienie:** rozróżniamy potwierdzenie zapisanej akceptacji i dostarczenie jeszcze niezapisanej transakcji. Po obustronnym `SESSION_AUTH` A wysyła podpisany `RESUME` z bieżącym i pierwotnym identyfikatorem sesji, `tx_id`, `coin_id` i oboma portfelami. B weryfikuje podpis oraz kontekst. Jeśli inbox zawiera tę płatność, B zwraca nowy ACK w bieżącej sesji, bez podpisów monet i bez ponownego kredytowania — nawet po zmianie polityki lub odwołaniu. Jeśli inbox nie zawiera płatności, B zwraca `NEED_PACKAGE`, a A przesyła `PAYMENT_REPLAY`: pełny oryginalny dowód, niezmienioną transakcję z kompletem podpisów i oryginalny `ReadyReceipt`. B odtwarza kontekst pierwotnej sesji, sprawdza oryginalną lokalną ofertę i klucz, podpisane READY oraz aktualną kwalifikację (§9); nowa sesja służy wyłącznie do uwierzytelnienia transportu. Nigdy nie tworzymy nowego `offer_id` ani nie podpisujemy ponownie kluczem monety. Brak lokalnej oferty/klucza (np. utrata danych) nie może być zastąpiony oświadczeniem nadawcy. Nadawca weryfikuje ACK kluczem oczekiwanego portfela B nad bieżącą sesją i dokładnymi identyfikatorami, zanim zmieni status outbox.
 - **Nieatomowe podpisywanie wielu kluczy:** po awarii w trakcie A ponawia wyłącznie ten sam intent i dopisuje brakujące podpisy. Wejścia o niepewnym stanie nie są automatycznie odblokowywane. Jeśli podpis któregoś wejścia zostanie utracony (`LOST`), transakcji nie da się dokończyć: wejścia już podpisane są trwale stracone, a wejścia, których podpisywania nie rozpoczęto, wracają do dostępnych dopiero po trwałym porzuceniu intentu (§14). To świadomie przyjęte ryzyko utraty części środków.
 - **Autoryzacja użytkownika (MVP):** każdy podpis kluczem monety wymaga systemowej autoryzacji — biometrii albo PIN-u, wzoru lub hasła blokady ekranu, zależnie od tego, co obsługuje kwalifikowany profil (§6.3). Przed potwierdzeniem aplikacja pokazuje kwotę i odbiorcę, także w oknie autoryzacji, a po potwierdzeniu intent jest zablokowany. Autoryzacja jest wymagana przy każdym użyciu, więc płatność z kilku wejść wymaga kilku potwierdzeń; okno czasowe ważności autoryzacji ograniczyłoby ich liczbę, ale zaliczałoby też zwykłe odblokowanie telefonu. Autoryzacja **nie dowodzi**, że wyświetlona kwota i odbiorca odpowiadają podpisywanym danym — zmodyfikowany interfejs nadal może wprowadzić użytkownika w błąd.
 
@@ -663,26 +706,46 @@ flowchart TD
     H --> I["ACK podpisany kluczem portfela"]
 ```
 
-```text
-receivePayment(msg, session, localState, trust):
-    // ponowienie (RESUME lub ponownie wysłana paczka) przed walidacją nowej płatności
-    if msg.tx_id in localState.inbox:
-        rec = localState.inbox[msg.tx_id]
-        require msg matches rec: identical tx_id, coin_id and witnesses
-        require session.peer_wallet_id == rec.peer_wallet_id     // uwierzytelniony portfel nadawcy
-        return signAck(session.session_id, rec.tx_id, rec.coin_id)   // bieżąca sesja, bez ponownego zaliczenia
-    if msg is PAYMENT_PREPARE: verifyPrepare(msg, ...); return READY(tx_id)
-    if msg is PAYMENT_PACKAGE: return acceptPackage(msg, ...)
+**Dwa poziomy walidacji:** `validateGraph` sprawdza niezmienną kryptografię i strukturę dowodów; `checkCurrentAcceptance` sprawdza stan lokalny i bieżące zaufanie. Nowa płatność musi używać bieżącej polityki. Wznowienie wcześniej przygotowanej i podpisanej płatności może zachować pierwotny `policy_hash` i kontekst sesji tylko na podstawie autentycznego READY wystawionego przez B. READY nie jest znacznikiem zaufanego czasu; poświadczony przez B wynik pierwotnego sprawdzenia nowych kluczy nie wymaga ponownego sprawdzania ich dat ważności, ale bieżące odwołania, kwalifikacja modelu dla nowych wyjść, kwarantanna, limity salda, rozmiaru i grafu obowiązują przy pierwszym zaliczeniu. Odzyskanie zapisanego ACK nie jest nową akceptacją. Odrzucenie po zużyciu klucza jest nadal możliwe; nie odtwarzamy wartości automatycznie.
 
-verifyPrepare(prepare, expectedOffer, session, localState, trust):
-    // pełna walidacja przed READY — wszystko poza podpisami przyjmowanej transakcji
-    boundedCanonicalDecode(prepare, trust.policy)          // limit rozmiaru także po dekompresji
-    require network, version, currency match
-    require tx.offer_id == hashOffer(expectedOffer)
-    require tx.policy_hash == hash(trust.policy)            // nowa płatność: najnowsza polityka po TRUST_SYNC
-    resolve all referenced nodes from the prepare message and the verified local cache
+```text
+receivePayment(msg, session):
+    boundedDecodeEnvelope(msg)                         // ścisłe dekodowanie i limity transportu także dla retry
+    require session authenticated by both SESSION_AUTH signatures
+    if msg.type == RESUME:
+        require msg.body matches current session, network, roles and both wallets
+        require verifyWalletSignature(session.peer, resume_msg(msg.body), msg.signature)
+        if rec = inbox[msg.tx_id]:
+            require matches(rec, msg.tx_id, msg.coin_id, msg.original_session_id, session.peer_wallet_id)
+            return signAck(session.session_id, rec.tx_id, rec.coin_id)
+        return NEED_PACKAGE(msg.tx_id, msg.coin_id)
+    if msg.type in [PAYMENT_PACKAGE, PAYMENT_REPLAY] and rec = inbox[msg.tx_id]:
+        require matches(rec, msg.tx_id, msg.coin_id, session.peer_wallet_id)
+        return signAck(session.session_id, rec.tx_id, rec.coin_id)  // brak ponownego zaliczenia
+    if msg.type == PAYMENT_PREPARE: return preparePayment(msg, session)
+    if msg.type in [PAYMENT_PACKAGE, PAYMENT_REPLAY]: return acceptPackage(msg, session)
+    reject unexpected message
+
+preparePayment(prepare, session):
+    require tx_id == H(C(["OTC/TX/v1", prepare.tx_body]))
+    require valid local offer and session roles, policy_hash == current policy hash
+    graph = validateGraph(prepare, originalContext=session, mode=PREPARE)
+    require full signed package upper bound <= current.policy.max_bundle_bytes
+    atomically under wallet write lock:
+        if prior = prepared[tx_id]:
+            require identical canonical body, offer, peer and original session
+        checkCurrentAcceptance(graph, currentTrust, ownReservation=tx_id, newKeys=NEW)
+        receipt = signReady(graph, session)             // sign with wallet key, not coin key
+        persist prepared graph, receipt, offer, key reference, peer and original context
+        reserve once(tx_id, amount, localTimeout)
+    return READY(receipt)                              // dopiero po trwałym zatwierdzeniu bazy
+
+validateGraph(package, originalContext, mode):
+    boundedCanonicalDecode(package, current transport limits)
+    require network, version, currency match on every node
+    require tx.offer_id == hashOffer(expectedLocalOffer)
+    resolve all referenced nodes from package and verified cache
     topologically sort required ancestors; reject cycles / missing nodes
-    require nodeCount <= trust.policy.max_nodes
     recompute every mint_id, tx_id, coin_id, offer_id, proof_id, cert_hash and policy_hash
     spentBy = map<coin_id, tx_id>()
 
@@ -696,18 +759,17 @@ verifyPrepare(prepare, expectedOffer, session, localState, trust):
                 if kind == ISSUE: require 0 < out.amount <= pol.max_output_value
                 else:             require 0 < out.amount and len(outputs) == 1
                                   // REFRESH: zachowanie wartości gwarantuje emitent (§11, §13)
-                require verifyAttestation(out, trust, HISTORICAL)  // §6.4: emisja to dla odbiorcy historia
+                require verifyAttestationEvidence(out, pol, HISTORICAL) // §6.4: emisja to historia; aktualna akceptacja osobno
                 require verifyBinding(out, bundle)                 // §8.1
         else:  // Transaction
             require nonempty, unique, sorted, resolved inputs and len(inputs) <= pol.max_inputs
             require 1 <= len(outputs) <= 2
             payer = the single owner_wallet_id shared by all inputs   // różne portfele: odrzuć
-            if isNew: require payer not in trust.revoked_wallets
+            if isNew: require payer == authenticated peer wallet (A)
             for input in inputs:
-                require input not in trust.quarantined_coins
                 require no different tx in spentBy[input]
-                if not isNew:                               // przyjmowana tx: podpisy dopiero w acceptPackage
-                    require exactly one witness and ECDSA_verify(owner(input), spend_msg(tx_id, input), witness)
+                if not isNew or mode != PREPARE:
+                    require exactly one witness and ECDSA_verify(owner(input), spend_msg(node.tx_id, input), witness)
                 spentBy[input] = tx_id
             require checkedSum(inputs) == checkedSum(outputs)
             offer = bundle.offers[tx.offer_id]
@@ -719,29 +781,52 @@ verifyPrepare(prepare, expectedOffer, session, localState, trust):
             require outputs[0].owner_wallet_id == offer.body.receiver_wallet_id
             if outputs[1] exists: require outputs[1].owner_wallet_id == payer   // reszta
             if isNew:
-                require offer.wallet_cert not revoked
-                require offer.body.session_id == session.session_id
-                require challenge of outputs[0] key == keyChallenge(session, RECEIVER, slot)   // §8.1
-                require challenge of outputs[1] key == keyChallenge(session, CHANGE, slot) if present
+                require offer.body.session_id == sessionId(originalContext)
+                require challenge of outputs[0] key == keyChallenge(originalContext, RECEIVER, slot)
+                require challenge of outputs[1] key == keyChallenge(originalContext, CHANGE, slot) if present
             for out in outputs:
                 require 0 < out.amount <= max(pol.max_output_value, largest input amount)  // reguła przejściowa
-                require verifyAttestation(out, trust, NEW if isNew else HISTORICAL)
+                require verifyAttestationEvidence(out, pol, NEW if isNew and mode == PREPARE else HISTORICAL)
                 require verifyBinding(out, bundle)
         require no duplicate IDs or conflicting node definitions
 
     require requested output matches local offer, amount and key
-    require localBalance + amount <= trust.policy.hold_max
-    if trust.age > trust.policy.trust_max_age: warnUser(STALE_TRUST)   // ostrzeżenie, bez blokady; znane odwołania nadal obowiązują
-    check conflicts against verified local history
-    require requested output not already spent
-    require local key reference exists (do not sign anything with it)
-    store prepared (tx_id, verified graph)
+    return graph
 
-acceptPackage(pkg, prepared, session, localState):
-    require pkg.tx_id == prepared.tx_id                    // dokładnie zaakceptowana transakcja
-    for input in prepared.tx.inputs:
-        require exactly one witness and ECDSA_verify(owner(input), spend_msg(tx_id, input), witness)
-    atomically insert proof graph, witnesses, UTXO and acceptance record (inbox)
+checkCurrentAcceptance(graph, trust, ownReservation, newKeys):
+    require bounded graph and full signed package size within trust.policy limits
+    require payer and receiver not in trust.revoked_wallets
+    require all graph attestations satisfy current full revocations and historical model eligibility
+    require new outputs satisfy current model/profile new_keys and patch policy
+    require NEW certificate dates for new outputs if newKeys == NEW
+    require no quarantined coin in required ancestry (including inputs of all ancestors)
+    check conflicts against verified local history; preserve conflicting signed evidence
+    require requested output not already credited or spent
+    require local offer and key reference match; no other tx accepted for this offer/key
+    require heldBalance + activeReservationsExcept(ownReservation) + amount <= trust.policy.hold_max
+    if trust.age > trust.policy.trust_max_age: warnUser(STALE_TRUST)
+
+acceptPackage(msg, session):
+    if msg.type == PAYMENT_PACKAGE:
+        require prepared[msg.tx_id] exists else return NEED_PACKAGE
+        require prepared peer matches session and original session is current
+            else return NEED_PACKAGE     // nowa sesja wymaga pełnego PAYMENT_REPLAY
+        full = combinePreparedWithExactWitnesses(prepared, msg)
+    else:
+        full = boundedCanonicalDecode(msg.full_package)
+    require ready receipt signature by local wallet B, version and network
+    require receipt matches tx_id, coin_id, offer_id, both authenticated wallets
+    require original session ID derived from receipt context equals offer.session_id
+    require original local offer and key still exist and match receipt and full package
+    require exactly one valid witness per input, no extra witnesses
+    graph = validateGraph(full, receipt.original_session, mode=FINAL)
+    atomically under wallet write lock:
+        if rec = inbox[tx_id]:
+            require matches(rec, tx_id, coin_id, original_session_id, session.peer_wallet_id)
+            return stored acceptance reference        // ACK after transaction, no second credit
+        checkCurrentAcceptance(graph, latestTrust, ownReservation=tx_id, newKeys=READY_VALIDATED)
+        insert proof graph, witnesses, UTXO and inbox with UNIQUE tx_id and coin_id
+        release reservation(tx_id); mark offer accepted
     return signAck(session.session_id, tx_id, coin_id)
 
 verifyBinding(out, bundle):
@@ -756,6 +841,10 @@ verifyBinding(out, bundle):
     require b.body.context == proof.challenge
     require ECDSA_verify(cert.wallet_spki, bind_msg(b.body), b.signature)
 ```
+
+**Atomowość lokalna.** Wstępna walidacja nie zastępuje walidacji przy zapisie. Stan i wersję zaufania odczytujemy ponownie pod tą samą blokadą zapisu SQLite (np. Room `withTransaction` z jednym procesem zapisu; wszystkie ścieżki zapisujące saldo, rezerwacje, odwołania i historię korzystają z niej). Nie wysyłamy READY ani ACK przed zatwierdzeniem bazy. Konflikt zachowujemy jako dowód, także jeśli akceptacja UTXO nie dochodzi do skutku; niezależny trwały zapis konfliktu nie może zostać wycofany przez odrzucenie płatności. Jeżeli przy pierwszym zaliczeniu warunek chwilowo nie jest spełniony (np. brak miejsca), zwracamy `RETRY_LATER` bez ACK i zachowujemy podpisaną paczkę u A; odwołanie/kwarantanna daje `BLOCKED`, bez kredytowania. Uczciwa aplikacja nie wydaje powtórnego podpisu. Przy odtwarzaniu istniejącej akceptacji używamy wyłącznie ograniczonej wiadomości RESUME, a nie aktualnych limitów finansowych.
+
+**Granice parsera i rozmiaru.** Przed READY liczymy długość kanonicznej kompletnej paczki (włącznie z opakowaniem, receipt i dokładną liczbą witnessów) przy maksymalnej dopuszczalnej długości DER podpisu P-256 (72 bajty na podpis, z narzutem CBOR). Przy odbiorze podpisów sprawdzamy rzeczywisty rozmiar, liczbę i kanoniczność. Duże PREPARE i REPLAY idą jako stream z limitem bajtów przed alokacją i dekodowaniem (§15). Zmiana limitów transportu może uniemożliwić wznowienie niezaakceptowanej płatności; zapisany ACK można zawsze odzyskać krótkim RESUME w granicach limitu sterującego.
 
 Należy weryfikować wszystkie gałęzie historii aż do emisji, nie tylko ostatni transfer. Nie wolno sumować przodka i potomka jako odrębnych pieniędzy ani wielokrotnie liczyć współdzielonych przodków. Konflikt dwóch ważnych transakcji wydających to samo wejście oznacza naruszenie założenia sprzętowego lub kryptograficznego — portfel oznacza gałęzie jako sporne (kwarantanna), nie wybiera zwycięzcy i zgłasza dowód przy najbliższym rozliczeniu.
 
@@ -817,76 +906,100 @@ sequenceDiagram
     E->>P: Aktualizacja: emisja, obieg, wykup
 ```
 
-```text
-settle(report):                                   // raport może przyjść w częściach (poniżej)
-    // (a) uwierzytelnienie i historyczna poprawność dowodu, niezależnie od bieżącej kwalifikacji
-    require verifyWalletCert(report.wallet_cert) and valid report signature   // także portfel odwołany
-    graph = verifyEvidence(report.bundle)   // §9 bez lokalnej oferty, kwarantanny i odwołań:
-                                            // podpisy, sumy, powiązania, polityka węzłów,
-                                            // atestacje jako dowody historyczne (§6.4)
-    // (c) wykrywanie, zapis i kwarantanna konfliktów — także po odwołaniu
-    for node in graph (topological order):
-        storeIdempotent(node)
-        recordSpends(node.inputs, node.tx_id, TX)          // wszystkie wejścia w jednej transakcji bazy
-        if inQuarantine(any input of node): quarantine(node.outputs)
-    // (b) bieżąca kwalifikacja do wykupu i odświeżenia
-    eligible = report.wallet_cert not revoked
-    for r in report.redeems:
-        if r.redeem_id in ledger.redeemResults:              // ponowienie: zapisany wynik, bez ponownej wypłaty
-            reply(ledger.redeemResults[r.redeem_id]); continue
-        strictDecode(r.body); recompute redeem_id
-        require r.body.network_id == network and r.body.wallet_id == wallet_id(report.wallet_cert)
-        require r.coin_id known and verified, owner_wallet_id(r.coin_id) == r.body.wallet_id
-        require ECDSA_verify(owner(r.coin_id), redeem_msg, r.signature)
-        atomically:                                           // wydanie i wynik w jednej transakcji
-            status = recordSpends([r.coin_id], r.redeem_id, REDEEM)
-            if eligible and status == FIRST and not inQuarantine(r.coin_id):
-                ledger.redeemResults[r.redeem_id] = markRedeemed(r.coin_id, r.body.wallet_id)
-            else:
-                ledger.redeemResults[r.redeem_id] = BLOCKED   // spór, kwarantanna lub odwołany portfel: bez wypłaty
-        reply(ledger.redeemResults[r.redeem_id])
-    for f in report.refreshes:
-        if f.refresh_id in ledger.refreshResults:             // ponowienie: zapisany wynik, bez ponownej emisji
-            reply(ledger.refreshResults[f.refresh_id]); continue
-        strictDecode(f.body); recompute refresh_id
-        require f.body.network_id == network and f.coin_id known and verified
-        require owner_wallet_id(f.coin_id) == wallet_id(report.wallet_cert)
-        require ECDSA_verify(owner(f.coin_id), refresh_msg, f.signature)
-        require verifyAttestation(f.new_owner_proof, NEW)     // pełna walidacja nowego klucza (§6.4)
-        require f.new_owner_spki == f.new_owner_proof.spki and key not used before
-        require verifyBinding(f.new_owner_binding, f.new_owner_proof)   // nowy klucz powiązany z portfelem
-        atomically:                                           // zużycie monety i emisja w jednej transakcji
-            status = recordSpends([f.coin_id], f.refresh_id, REFRESH)
-            if not eligible or status != FIRST or inQuarantine(f.coin_id):
-                ledger.refreshResults[f.refresh_id] = BLOCKED
-            else:
-                mint = issueRefreshMint(f.coin_id, f.new_owner_spki, f.new_owner_binding, amount(f.coin_id))
-                                                              // typ REFRESH, ta sama wartość (§13)
-                ledger.refreshLinks[f.coin_id] = (f.refresh_id, mint.mint_id)
-                ledger.refreshResults[f.refresh_id] = mint
-        reply(ledger.refreshResults[f.refresh_id])
+**Model wykonania emitenta (MVP):** jeden serializowany zapis rozliczeniowy per sieć, obejmujący rejestr wydań, wynik wykupu/odświeżenia, kwarantannę, emisję i zmianę zaufania. Najprościej użyć jednej transakcji SQL z blokadą wiersza `ledger_lock(network_id)`; wszystkie operacje mutujące te dane (także emisja i administracyjne odwołania) stosują tę samą blokadę. Bounded decode i kosztowne sprawdzenie niezmiennej kryptografii można wykonać wcześniej; aktualną kwalifikację oceniamy w transakcji. Przed wysłaniem odpowiedzi transakcja musi się zatwierdzić. Nie wykonujemy zewnętrznych wypłat w MVP; demonstracyjny wykup to jeden zapis księgowy. Publikacja nowego pakietu i alertów jest zapisana atomowo w trwałym outbox i ponawiana idempotentnie; wersje pakietów nie cofają się.
 
-recordSpends(coins, spend_id, kind):
-    // serializacja na coin_id: blokady w stałej kolejności coin_id; po naruszeniu UNIQUE ponów całość
+```text
+settle(report):
+    boundedCanonicalDecode(report)
+    require report.body.version == 1 and report.body.network_id == network
+    require verifyWalletCertAuthenticity(report.body.wallet_cert)
+    require verifyWalletSignature(report.body.wallet_cert, settlement_msg(report.body), report.signature)
+    requester = wallet_id(report.body.wallet_cert)        // odwołany portfel może raportować
+    graph = verifyEvidence(report.body.bundle)
+        // pełna historyczna kryptografia, w tym wszystkie podpisy;
+        // bez bieżącej kwarantanny/odwołań i bez odrzucania sprzecznych gałęzi
+    candidates = []
+    for req in report.body.redeems + report.body.refreshes:
+        strictDecode(req.body); require supported version and correct network
+        id = recompute redeem_id or refresh_id from canonical body
+        require known, verified coin (in graph or ledger)
+        require owner_wallet_id(req.body.coin_id) == requester
+        if REDEEM: require req.body.wallet_id == requester
+        require ECDSA_verify(owner(req.body.coin_id), spendMessage(id, coin_id), req.signature)
+        candidates.append(req with id)
+        // Nie sprawdzamy tutaj bieżącej kwalifikacji nowego klucza Refresh.
+        // Poprawny podpis wydania starej monety jest dowodem także przy złej atestacji nowego klucza.
+
+    atomically under ledger_lock(network):
+        for node in graph (topological order):
+            storeIdempotent(node)
+            if node is TX:
+                recordSpends(node.inputs, node.tx_id, TX, node)
+                if inQuarantine(any input of node): quarantine(node.outputs)
+        for req in candidates:
+            storeRequestEvidence(req)                   // kanoniczne body + podpis, unikalny spend_id
+            recordSpends([req.coin_id], req.id, req.kind, req)
+        // Wszystkie ważne wydania z raportu zapisane przed jakąkolwiek wypłatą.
+        propagateQuarantineThroughKnownDescendantsAndRefreshLinks()
+        for req in candidates:
+            prior = results[req.kind, req.id]           // odczyt dopiero po autoryzacji i pod blokadą
+            if prior exists:
+                queueReply(prior, current dispute status); continue
+            eligible =
+                ledger.wallet(requester) not revoked
+                and ledger.spends[req.coin_id].spend_id == req.id
+                and no conflict for req.coin_id
+                and not inQuarantine(req.coin_id)
+                and currentFullRevocationsPermit(req.coin_id, all ancestry incl. refreshLinks)
+            if req.kind == REFRESH and eligible:
+                eligible = validateRefreshTarget(req, requester, currentTrust)
+            if not eligible:
+                results[req.kind, req.id] = BLOCKED
+            elif req.kind == REDEEM:
+                results[REDEEM, req.id] = markRedeemedOnce(req.coin_id, requester)
+            else:
+                mint = issueRefreshMint(req.coin_id, req.new_owner_spki,
+                    req.new_owner_binding, amount(req.coin_id))
+                // REFRESH: dokładnie ta sama wartość i ten sam portfel w MVP
+                ledger.refreshLinks[req.coin_id] = (req.id, mint.mint_id)
+                results[REFRESH, req.id] = mint
+            queueReply(results[req.kind, req.id], current dispute status)
+        persist trust changes and alert outbox if state changed
+    return queued replies only after commit
+
+validateRefreshTarget(req, requester, currentTrust):
+    // Zwraca false przy niekwalifikowanym celu, bez wycofywania zapisanego dowodu.
+    require new_owner_spki == new_owner_proof.spki
+    require cert chain present, authentic and currently qualified as NEW (§6.4)
+    require target key fresh in all known outputs and issuer key registry
+    require binding proof_id and context match exact new_owner_proof, network and SPKI
+    require valid binding signature, wallet certificate and binding.wallet_id == requester
+    require target not revoked and issuer holding policy permits operation
+    return true
+
+recordSpends(coins, spend_id, kind, evidence):
     for coin in sorted(coins):
         prev = ledger.spends[coin]
-        if prev == null:                insert spends(coin, spend_id, kind)             // FIRST
-        elif prev.spend_id == spend_id: no change                                       // SAME
-        else:
-            insertIfAbsent conflict_spends(coin, spend_id, kind, evidence)              // CONFLICT
+        if prev == null:
+            insert spends(coin, spend_id, kind, evidence)
+        elif prev.spend_id == spend_id:
+            no change
+        elif insertIfAbsent conflict_spends(coin, spend_id, kind, evidence):
             raiseConflict(coin, prev.spend_id, spend_id)
 
 inQuarantine(coin) = coin or any ancestor (also through refreshLinks) is quarantined
 
-raiseConflict(coin, spendA, spendB):              // idempotentne: znany konflikt dokłada tylko dowód
-    evidence = (spendA, spendB, witnesses, DAG, attestation(owner(coin)))
-    store(evidence)                                   // zapisy nie są kasowane, saldo nie jest przywracane
-    quarantine(descendants(spendA) ∪ descendants(spendB))   // także przez refreshLinks i u potomków z kolejnych raportów
-    reportRedeemed(descendants(spendA) ∪ descendants(spendB)) // zrealizowany wykup nie jest cofany, tylko raportowany
-    revokeWallet(owner_wallet_id(coin))           // z wyjścia, potwierdzone przez KeyBinding
-    publishTrustPackage(version + 1)              // kwarantanna i blokada portfela
-    alertPanel(evidence, scale(model, profile))   // model, profil, certyfikat: tylko decyzja emitenta
+raiseConflict(coin, spendA, spendB):
+    store cryptographic evidence of both spends, witnesses, DAG, attestation
+    quarantine(coin and outputs/descendants of both spends, including refreshLinks)
+    reportRedeemed(descendants(spendA) ∪ descendants(spendB)) // brak cofania wypłaty
+    revokeWallet(owner_wallet_id(coin))
+    markTrustAndAlertOutboxDirty()                        // nowe zdarzenie, nie powtórzenie
 ```
+
+W pseudokodzie `require` w `validateRefreshTarget` oznacza odmowę kwalifikacji (`false`), nie wyjątek wycofujący transakcję. Błędne kryptograficznie wnioski (np. fałszywy podpis starej monety) nie są dowodem; poprawne podpisy z niekwalifikowanym celem pozostają dowodem. Weryfikacja historyczna `verifyEvidence` nie stosuje aktualnej listy odwołań ani aktualnego modelu jako warunku zapisu dowodu, ale zachowuje wymagania kryptograficzne, zakres sieci i historyczne polityki; emitent utrzymuje potrzebne archiwalne korzenie/profile. `currentFullRevocationsPermit` sprawdza pełne odwołania modeli i certyfikatów w całej historii monety, także za punktami REFRESH; wycofanie tylko nowych kluczy (`new_keys=0`) nie blokuje wykupu starej monety. Zablokowany portfel nie może wykupić ani odświeżyć; poprawny podpis nadal może ujawnić konflikt.
+
+**Idempotencja i konflikty.** Kluczem wyniku jest rodzaj operacji i identyfikator wyliczony z kanonicznego body. Weryfikacja podpisu i właściciela poprzedza odczyt wyniku. Wszystkie równoległe operacje podlegają tej samej blokadzie; drugi identyczny wniosek zwraca zapisany wynik bez drugiej wypłaty/emisji. Dwa różne podpisane wydania trafiają do rejestru konfliktów niezależnie od kwalifikacji. Jeśli sprzeczne wydania dotrą razem, żadne nie kwalifikuje się do nowej wypłaty. Jeśli konflikt dotrze po wypłacie lub REFRESH, nie cofamy poprzedniego wyniku: zwracamy tę samą emisję/kwit i aktualny status sporu (nie nowe środki); kwarantanna dotyczy również nowej monety. `BLOCKED` jest trwałym wynikiem konkretnego podpisanego żądania, a nie uprawnieniem do ponownego podpisu zużytym kluczem. W MVP nie ma mechanizmu ratowania wartości po ostatecznej odmowie nowej emisji, np. z powodu wygaśnięcia certyfikatu w drodze — klient sprawdza kwalifikację celu przed podpisem, a ryzyko pozostaje jawne. Rotacja do innego portfela to osobna operacja P2, nie zwykły REFRESH.
 
 **Wykup:** mechanizm wyjścia środków z systemu. Posiadacz monety podpisuje `RedeemBody` kluczem monety (zużywając go). Wykup jest wydaniem w tym samym rejestrze, więc wykup monety wcześniej wydanej offline zostaje wykryty jako konflikt. Wykup jest atomowy i idempotentny: identyczne ponowienie zwraca zapisany wynik, bez ponownej wypłaty. **Późniejszy konflikt nie cofa zrealizowanego wykupu** — jeśli druga gałąź ujawni się po wykupie, strata pozostaje i jest raportowana. W MVP wykup jest wyłącznie demonstracyjny, bez rzeczywistych pieniędzy.
 
@@ -898,9 +1011,9 @@ raiseConflict(coin, spendA, spendB):              // idempotentne: znany konflik
 
 1. **Dowód (a):** uwierzytelnienie raportu i historyczna poprawność kryptograficzna — podpisy, sumy, powiązania, polityka węzłów, atestacje jako dowody historyczne. Bieżąca kwarantanna i odwołania nie odrzucają węzłów, bo ważne kryptograficznie gałęzie i ich potomkowie (także po wykupie lub odświeżeniu) są potrzebni jako dowód. Raport może zawierać obie gałęzie konfliktu (portfel zgłasza dowód zapisany w `conflicts`, §16). Raport od odwołanego portfela też jest przyjmowany jako dowód.
 2. **Konflikty (c):** każde wydanie trafia do wspólnego rejestru wydań, a każde kolejne różne wydanie tej samej monety jest zapisywane osobno z dowodem (`conflict_spends`, §16), także po pierwszym odwołaniu. Znany konflikt dokłada tylko dowód, a kwarantanna obejmuje nowych potomków.
-3. **Kwalifikacja do wypłaty (b):** wykup i odświeżenie wymagają pełnego zdekodowania wniosku i ponownego wyliczenia identyfikatorów, zgodnej sieci, nieodwołanego portfela, który jest właścicielem monety (`owner_wallet_id`), pierwszego wydania oraz braku kwarantanny monety i jej przodków. Potomek spornego wejścia bez własnego konfliktu, ale w kwarantannie, nie jest wypłacany ani odświeżany. Przyjęcie dowodu nie daje zablokowanemu portfelowi prawa do wypłaty.
+3. **Kwalifikacja do wypłaty (b):** wykup i odświeżenie wymagają pełnego zdekodowania wniosku i ponownego wyliczenia identyfikatorów, zgodnej sieci, nieodwołanego portfela, który jest właścicielem monety (`owner_wallet_id`), pierwszego niespornego wydania, braku kwarantanny monety i jej przodków oraz braku pełnego odwołania modelu/certyfikatu w historii (także przez REFRESH). Kwalifikacja celu REFRESH jest odrębna od rejestracji wydania. Potomek spornego wejścia bez własnego konfliktu, ale w kwarantannie, nie jest wypłacany ani odświeżany. Przyjęcie dowodu nie daje zablokowanemu portfelowi prawa do wypłaty.
 
-**Serializacja zapisów:** wszystkie wejścia transakcji offline są zapisywane w rejestrze wydań w jednej transakcji bazy, z blokadami w stałej kolejności `coin_id`. Po naruszeniu `UNIQUE` przy równoległym zapisie operacja jest ponawiana i trafia do ścieżki idempotentnej albo konfliktowej.
+**Serializacja zapisów:** MVP stosuje jedną blokadę rejestru per sieć w transakcji SQL; wszystkie wejścia transakcji offline, dowody wniosków, konflikty, wyniki i emisje zapisywane są atomowo. Po błędzie transakcji ponawiamy całość; ograniczenia UNIQUE są dodatkową ochroną. Skalowanie do blokad per `coin_id` i współbieżności wymaga osobnego dowodu poprawności, zwłaszcza dla kwarantanny potomków.
 
 **Raport ponad limit paczki P2P:** raport rozliczeniowy nie podlega `max_bundle_bytes` płatności. Jest przesyłany w częściach z własnymi limitami serwera (rozmiar części, łączny rozmiar, liczba węzłów, czas składania), a węzły zweryfikowane wcześniej przez serwer można wskazać samym identyfikatorem. Serwer weryfikuje całość dopiero po komplecie części. Dzięki temu odświeżenie odblokuje monetę, której dowód przekroczył limit P2P.
 
@@ -1026,7 +1139,8 @@ W transakcji wielowejściowej stany są prowadzone osobno dla każdego wejścia;
 |---|---|
 | Przed SIGNING | Anulowanie przygotowania |
 | Podpis zapisany, brak wysyłki | Retry z outbox (ta sama sesja lub nowa, uwierzytelniona kluczem portfela) |
-| B odebrał, ale nie zapisał | Brak ACK, retransmisja |
+| B odebrał, ale nie zapisał / restart B po READY | Brak ACK; RESUME → NEED_PACKAGE → pełny PAYMENT_REPLAY z oryginalnym READY, ofertą i podpisami; odtworzenie przygotowania bez ponownego podpisu monety |
+| Rezerwacja B wygasła lub stan zmienił się po READY | Zwolnij tylko rezerwację; przy pierwszym zaliczeniu ponownie sprawdź stan. RETRY_LATER przy braku miejsca albo BLOCKED przy odwołaniu/kwarantannie; nadawca nie odzyskuje środków |
 | B zapisał, ACK zaginął | Wznowienie: zapisana akceptacja, nowy ACK w bieżącej sesji bez ponownego zaliczenia, także po zmianie polityki lub odwołań; reszta A jest już dostępna |
 | Sprzęt zużył klucz, podpis nie został zapisany | UNCERTAIN, a bez bezpiecznego odzyskania LOST; trwała utrata wartości całej monety (łącznie z resztą), bez automatycznego przywracania salda |
 | Podpis zapisany, odbiorca nigdy nie odebrał | Moneta wydana, reszta dostępna; dozwolone tylko ponowne dostarczenie identycznej paczki. Środki nie są odtwarzane po upływie czasu, braku ACK ani braku zgłoszenia przez odbiorcę — odbiorca może mieć ważną transakcję i pozostawać offline dowolnie długo |
@@ -1043,19 +1157,22 @@ Publiczne API Androida nie zapewnia atomowej operacji „zużyj klucz i trwale z
 | Typ | Kierunek | Zawartość |
 |---|---|---|
 | HELLO | A ↔ B | wersja, profil, nonce, `trust_version`, `WalletCert` |
+| SESSION_AUTH | A ↔ B | podpis `session_auth_msg`: bieżąca sesja, sieć, oba portfele i rola; dowód posiadania klucza |
 | TRUST_SYNC | A ↔ B | nowszy `TrustPackage` (tylko gdy wersje się różnią, do `max_trust_bytes`; przyjęty zapisywany atomowo przed walidacją płatności, §12) |
 | RECEIVER_OFFER | B → A | podpisana oferta: `session_id`, kwota, nonce, SPKI, `KeyProof`, `WalletCert`, `KeyBinding` |
 | PAYMENT_PREPARE | A → B | niepodpisane `tx_body`, `tx_id`, komplet dowodów: historia wejść, oferta, atestacje, certyfikaty, powiązania, polityki |
-| READY | B → A | `session_id`, `tx_id` — po pełnej walidacji bez podpisów nowej transakcji |
-| PAYMENT_PACKAGE | A → B | `tx_id`, komplet podpisów wejść, identyfikator wyjścia |
+| READY | B → A | `ReadyReceipt` podpisany kluczem B po trwałym zapisie przygotowania i rezerwacji |
+| PAYMENT_PACKAGE | A → B | `tx_id`, komplet podpisów wejść, `coin_id`, oryginalny READY lub jego lokalne odniesienie (ta sama sesja) |
+| PAYMENT_REPLAY | A → B | pełna niezmieniona podpisana transakcja, cały dowód, `coin_id`, oryginalny `ReadyReceipt`; po uwierzytelnionym RESUME |
 | PROOF_INVENTORY / PROOF_REQUEST (P2) | A ↔ B | przed `PAYMENT_PREPARE`: identyfikatory węzłów i lista brakujących w cache odbiorcy, z możliwością żądania pełnego dowodu |
 | ACK | B → A | `tx_id`, `coin_id`, `ACCEPTED`, podpis kluczem portfela B |
-| RESUME | A ↔ B | `tx_id`, status dostarczenia, podpis kluczem portfela |
-| ERROR | A ↔ B | kod błędu, identyfikator transferu |
+| RESUME | A → B | `Resume` podpisany przez A: bieżąca i pierwotna sesja, `tx_id`, `coin_id`, oba portfele; bez podpisów monet |
+| NEED_PACKAGE | B → A | `tx_id`, `coin_id` — brak zapisanej akceptacji, żądanie pełnego PAYMENT_REPLAY |
+| ERROR | A ↔ B | kod błędu (np. RETRY_LATER, BLOCKED), identyfikator transferu |
 
-Każdy komunikat jest związany z sesją. Wznowienie w nowej sesji wymaga podpisu kluczem portfela zapisanym w poprzedniej sesji. Nie zmieniamy podpisanego `tx_body` ani `offer_id`.
+Każdy komunikat jest związany z uwierzytelnioną sesją (§8.1). Wznowienie wymaga zgodności obu portfeli z pierwotnym transferem oraz podpisu RESUME, a pierwsze zaliczenie po wznowieniu wymaga oryginalnego READY i lokalnej oferty. Nie zmieniamy podpisanego `tx_body` ani `offer_id`. ACK zawsze wiąże bieżącą sesję. Krótkie wiadomości sterujące mają własny twardy limit parsera (MVP: 16 KiB), niezależny od zmiennych limitów dowodów.
 
-**Nearby Connections:** komunikaty sterujące jako `Payload.fromBytes` (do limitu rozmiaru pojedynczego payloadu bajtowego Nearby); `PAYMENT_PACKAGE` i `TRUST_SYNC` przy większych rozmiarach jako `Payload.fromStream`. Nie projektujemy własnego szyfrowania. Uprawnienia Androida 12+: `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`; Androida 13+: `NEARBY_WIFI_DEVICES`. Nearby jest aktywne tylko na ekranie płatności lub odbioru.
+**Nearby Connections:** komunikaty sterujące jako `Payload.fromBytes` (do limitu rozmiaru pojedynczego payloadu bajtowego Nearby); `PAYMENT_PREPARE`, `PAYMENT_PACKAGE`, `PAYMENT_REPLAY` i `TRUST_SYNC` przy większych rozmiarach jako `Payload.fromStream`, z kontrolą limitu bajtów przed alokacją. Nie projektujemy własnego szyfrowania. Uprawnienia Androida 12+: `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`; Androida 13+: `NEARBY_WIFI_DEVICES`. Nearby jest aktywne tylko na ekranie płatności lub odbioru.
 
 **Interfejs transportu:** protokół monet, weryfikator (§9) i portfel nie zależą od Nearby. Korzystają z interfejsu, który dostarcza uwierzytelnioną sesję (token do obowiązkowego porównania, identyfikatory stron do `session_id`) oraz wysyłanie i odbiór bajtów:
 
@@ -1097,8 +1214,10 @@ policies(policy_hash PK, signed_policy)
 offers(offer_id PK, session_id, expected_amount, key_id, body, status)
 transfers(tx_id PK, canonical_body, status, peer_wallet_id)
 transfer_inputs(tx_id, coin_id, witness, sign_state, UNIQUE(tx_id, coin_id))   // stan podpisu każdego wejścia
-outbox(tx_id PK, signed_package, delivery_status)
-inbox(tx_id PK, accepted_coin_id, ack)
+outbox(tx_id PK, signed_package, ready_receipt, original_session_id, peer_wallet_id, delivery_status)
+prepared(tx_id PK, canonical_body, full_graph, ready_receipt, offer_id, original_session_id, peer_wallet_id, coin_id, amount, status)
+reservations(tx_id PK, amount, expires_local, status)     // rezerwacja limitu; nie jest UTXO
+inbox(tx_id PK, accepted_coin_id UNIQUE, original_session_id, peer_wallet_id, offer_id UNIQUE, accepted_at)
 trust(version PK, canonical_package, received_at)
 trust_state(id PK, max_accepted_version)        // aktualizowane w tej samej transakcji co trust
 settlement_queue(item_id PK, kind, body, signed_request, status)   // trwały intent wykupu i odświeżenia
@@ -1112,7 +1231,11 @@ Rejestr serwera emitenta (§11):
 ```text
 wallets(wallet_id PK, wallet_spki, display_name, status)
 coin_owners(coin_id PK, owner_wallet_id, origin_id)    // przypisanie monet do portfeli, audyt obiegu
-spends(coin_id PK, spend_id, kind)                     // pierwsze wydanie: tx_id / redeem_id / refresh_id
+ledger_lock(network_id PK)                            // jedna transakcja rozliczeniowa na sieć w MVP
+spends(coin_id PK, spend_id, kind, evidence_ref)        // pierwsze wydanie: tx_id / redeem_id / refresh_id
+spend_requests(spend_id PK, kind, canonical_body, signature, owner_wallet_id)
+issuer_key_registry(key_id PK, mint_id)                // unikalność kluczy nowych emisji/REFRESH
+ledger_outbox(event_id PK, trust_version, payload, status) // atomowy zapis publikacji/alertów
 conflict_spends(coin_id, spend_id, kind, evidence, PK(coin_id, spend_id))   // każde kolejne różne wydanie
 redeem_results(redeem_id PK, coin_id, result)
 refresh_results(refresh_id PK, coin_id, result)
@@ -1121,7 +1244,7 @@ quarantine(coin_id PK, reason, conflict_coin_id)
 settlement_uploads(upload_id PK, wallet_id, parts, total_hash, status)
 ```
 
-Unikalność `coin_id` w `spends` rozstrzyga, które wydanie było pierwsze; każde kolejne różne wydanie trafia do `conflict_spends` z dowodem, więc unikalność nigdy nie blokuje zapisu konfliktu. Tabele wyników nie mają unikalnego `coin_id`, żeby wynik `BLOCKED` kolejnego wniosku też dało się zapisać.
+Blokada `ledger_lock` obejmuje także odczyt wyników, aktualną kwalifikację, emisję i odwołania. Unikalność `coin_id` w `spends` rozstrzyga, które wydanie było pierwsze; każde kolejne różne wydanie trafia do `conflict_spends` z dowodem, więc unikalność nigdy nie blokuje zapisu konfliktu. Tabele wyników nie mają unikalnego `coin_id`, żeby wynik `BLOCKED` kolejnego wniosku też dało się zapisać.
 
 ---
 
@@ -1229,6 +1352,9 @@ Ekrany:
 | D20 | Stały, przypięty klucz emitenta bez rotacji w MVP | Telefon, który pominął wersje pakietu, nadal go zweryfikuje; stare emisje pozostają ważne | Kompromitacja klucza emitenta wymaga ponownego przypięcia klucza w portfelach; rotacja w P2 |
 | D21 | Eksperymentalny profil ważności atestacji: daty sprawdzane dla nowych kluczy i emisji, nie dla dowodów historycznych | Wygaśnięcie certyfikatu (np. z RKP) nie unieważnia uczciwych monet | Wyciek klucza z wygasłego certyfikatu pozwala fałszować historię do czasu odwołania |
 | D22 | Pełne dowody przed `READY`, podpisy po nim | Odbiorca odrzuca niepoprawną płatność, zanim płacący zużyje klucze | Większy `PAYMENT_PREPARE`; optymalizacja przez cache w P2 |
+| D23 | Trwały podpisany READY, rezerwacja limitu i atomowa kontrola przy akceptacji | Restart i równoległe wpływy nie powodują podwójnego kredytowania ani przekroczenia limitu | Czasowa rezerwacja zasobów, brak bezwarunkowej gwarancji dostarczenia po zmianie stanu |
+| D24 | Obustronny SESSION_AUTH, RESUME i pełny PAYMENT_REPLAY | Odtworzenie oryginalnego transferu bez zużywania kolejnego klucza | Zachowanie oryginalnego dowodu, receipt i klucza odbioru; utrata danych pozostaje ryzykiem |
+| D25 | Serializowany rejestr emitenta: dowody przed kwalifikacją, wynik atomowy | Konflikty pozostają widoczne nawet przy odwołanym lub niekwalifikowanym celu; brak podwójnej emisji | Niższa współbieżność MVP; ostatecznie zablokowany wniosek nie przywraca środków |
 
 ---
 
@@ -1301,13 +1427,13 @@ Zadania mają priorytety: **P0** — fundament, **P1** — kompletny demonstracy
   - Weryfikator z §9: pełny DAG do emisji, `spentBy`, sumy, `owner_wallet_id` i `KeyBinding` każdego wyjścia, limity finansowe według podpisanej polityki węzła, reguła przejściowa, limity techniczne i `hold_max` według bieżącej polityki, ostrzeżenie po `trust_max_age`.
   - *Gotowe, gdy:* testy odrzucają przypisanie monety do cudzego portfela, resztę na portfel inny niż płacący, przekroczenie limitów wartości, salda i limitów technicznych oraz niepełny lub cykliczny DAG; wyjście historyczne zgodne ze swoją polityką przechodzi po zaostrzeniu limitów; podstawienie certyfikatu, `proof_id` lub kontekstu w powiązaniu albo w ofercie jest odrzucane.
 - [ ] **Z7. Płatność wielowejściowa i reszta niezależna od ACK** (§8.2, §8.3)
-  - Pełne dowody przed `READY`, podpisy dopiero po nim; automatyczny dobór monet, do `max_inputs` unikalnych, posortowanych wejść jednego portfela, najwyżej dwa wyjścia, rezerwacja wszystkich wejść przed podpisem, zapis każdego podpisu, reszta dostępna po atomowym zapisie; pomiar rozmiaru paczki i czasu weryfikacji przy wielu wejściach.
+  - Pełne dowody i rozmiar z rezerwą na podpisy przed `READY`, trwałe przygotowanie, rezerwacja salda i atomowa ponowna kontrola stanu; podpisy dopiero po nim; automatyczny dobór monet, do `max_inputs` unikalnych, posortowanych wejść jednego portfela, najwyżej dwa wyjścia, rezerwacja wszystkich wejść przed podpisem, zapis każdego podpisu, reszta dostępna po atomowym zapisie; pomiar rozmiaru paczki i czasu weryfikacji przy wielu wejściach.
   - *Gotowe, gdy:* płatność 80,00 z monet 20,00 + 30,00 + 50,00 daje 80,00 dla odbiorcy i 20,00 reszty; brak podpisu jednego wejścia lub duplikat wejścia jest odrzucany; po utracie ACK reszta przechodzi kolejny transfer offline; niepoprawne wejście lub za duży dowód jest odrzucany przed `READY`, zanim zużyty zostanie jakikolwiek klucz.
 - [ ] **Z8. Transport: Nearby Connections** (§8.1, §15)
   - Moduł za interfejsem transportu niezależnym od protokołu monet i weryfikatora; implementacja Nearby: `P2P_POINT_TO_POINT`, rozgłaszanie przez odbiorcę, obowiązkowe porównanie tokenu na obu ekranach, `session_id` z tokenem, payloady bytes / stream, uprawnienia Androida 12+ i 13+.
   - *Gotowe, gdy:* pełna płatność `HELLO` → `ACK` działa w trybie samolotowym z włączonym Bluetooth i Wi-Fi; połączenia nie da się zaakceptować bez porównania tokenu; protokół i weryfikator nie korzystają bezpośrednio z API Nearby.
 - [ ] **Z9. Trwały zapis, retransmisja i stany awarii** (§14, §16)
-  - Intent, outbox, inbox, stany z §14 dla każdego wejścia, retransmisja identycznej paczki, `UNCERTAIN` i `LOST` bez przywracania salda.
+  - Intent, outbox, inbox, trwałe przygotowania, podpisane READY, SESSION_AUTH, dwa przypadki RESUME i pełny PAYMENT_REPLAY, stany z §14 dla każdego wejścia, retransmisja identycznych podpisanych danych, `UNCERTAIN` i `LOST` bez przywracania salda.
   - *Gotowe, gdy:* awaria w każdym stanie, także po części podpisów transakcji wielowejściowej, daje zachowanie z §14; brak ACK, upływ czasu ani brak zgłoszenia przez odbiorcę nie przywracają salda; retransmisja nie zalicza płatności drugi raz; odbiór przy polityce v1, utrata ACK, `TRUST_SYNC` v2 i wznowienie dają ACK w bieżącej sesji bez dodatkowego kredytu.
 - [ ] **Z10. Autoryzacja użytkownika przy podpisie** (§6.3, §8.3)
   - `BiometricPrompt` z `CryptoObject` przed każdym podpisem kluczem monety (biometria lub PIN), kwota i odbiorca w oknie autoryzacji, niezmienny intent po potwierdzeniu, wymóg bezpiecznej blokady ekranu i ostrzeżenie o unieważnieniu kluczy.
@@ -1322,7 +1448,7 @@ Zadania mają priorytety: **P0** — fundament, **P1** — kompletny demonstracy
   - Struktura `TrustPackage` z `SignedPolicy`, podpis weryfikowany przypiętym kluczem emitenta (bez rotacji w MVP), `network_id`, monotoniczna wersja, `max_trust_bytes`, wymiana w `HELLO`, atomowy zapis przed walidacją płatności, cache historycznych polityk.
   - *Gotowe, gdy:* odwołanie wydane przez serwer dociera offline do telefonu C przez płatność z telefonem B; pakiet podpisany innym kluczem niż przypięty, z obcej sieci, starszy lub za duży jest odrzucany; aktualizacja polityki nie unieważnia wcześniejszych wyjść, a dwa odizolowane telefony płacą według ostatniej znanej polityki.
 - [ ] **Z13. Wykup i odświeżenie monet** (§11)
-  - `RedeemBody`, `RefreshBody` z `KeyBinding`, podpis kluczem monety, wykup jako wydanie w tym samym rejestrze, atomowe i idempotentne rozliczenie po `redeem_id` / `refresh_id`, zachowanie wartości przy odświeżeniu, łańcuch `coin_id → refresh_id → mint_id`, trwały intent i ponowienia po stronie portfela.
+  - `RedeemBody`, `RefreshBody` z `KeyBinding`, podpis kluczem monety, dowód wydania niezależny od aktualnej kwalifikacji celu; serializowane atomowe rozliczenie, uwierzytelnione wyniki po `redeem_id` / `refresh_id`, pełne odwołania i kwarantanna przodków, zachowanie wartości i portfela przy REFRESH, `coin_id → refresh_id → mint_id`, trwały intent i ponowienia.
   - *Gotowe, gdy:* wykup monety wydanej wcześniej offline daje konflikt; ponowienie wykupu lub odświeżenia zwraca zapisany wynik bez ponownej wypłaty lub emisji; konflikt ujawniony po odświeżeniu obejmuje kwarantanną nową emisję; równoległe wnioski dla tej samej monety dają jeden wynik; potomek w kwarantannie bez własnego konfliktu nie jest wypłacany ani odświeżany; odświeżenie monety ponad nowy limit daje emisję `REFRESH`, którą odbiorcy przyjmują i można dalej wydać; monetę z dowodem ponad limit P2P odświeża upload w częściach.
 - [ ] **Z14. Panel emitenta z audytowalną historią** (§11, §18)
   - Emisja, monety w obiegu, wykupione, konflikty, odwołania, wersja pakietu zaufania i polityki, pełna historia obiegu monety i jej przypisanie do portfeli, decyzja o wycofaniu lub odwołaniu modelu, profilu lub certyfikatu ze skalą (emisje i monety w obiegu na modelu i profilu).
@@ -1364,7 +1490,10 @@ MVP jest ukończony, gdy spełnia kryteria P0 i P1.
 - [ ] Odrzucane są klucze programowe, sfałszowane łańcuchy, błędny challenge, modele spoza listy, odwołane certyfikaty i portfele; model wycofany dla nowych kluczy jest odrzucany tylko dla nowych wyjść, a historyczne dowody z niego przechodzą.
 - [ ] Odrzucane są zmienione kwoty, powtórzone wejścia, przepełnienia, niepełny lub cykliczny DAG, brak podpisu, obca sieć, przekroczony limit wartości monety lub salda portfela, przekroczone limity techniczne paczki i grafu, moneta przypisana do cudzego portfela i reszta na portfel inny niż płacący.
 - [ ] Replay nie zwiększa salda; ACK nie zużywa klucza monety; ponowienie po utracie ACK i aktualizacji polityki daje ACK w bieżącej sesji bez ponownego zaliczenia.
-- [ ] Niepoprawne wejście lub za duży dowód jest odrzucany przed `READY`, zanim zużyty zostanie jakikolwiek klucz.
+- [ ] Niepoprawne wejście lub za duży dowód (w tym maksymalny narzut przyszłych podpisów) jest odrzucany przed `READY`, zanim zużyty zostanie jakikolwiek klucz; duże PREPARE/REPLAY są przesyłane strumieniowo.
+- [ ] Dwie równoległe płatności po 80 przy saldzie 400 i limicie 500 nie mogą obie zostać przyjęte; powtórzone PREPARE nie zwiększa rezerwacji. Po zmianie stanu/odwołaniu między READY a zapisem nie dochodzi do niepoprawnego kredytowania; zwolnienie rezerwacji nie odtwarza środków A.
+- [ ] Restart B po READY, ale przed inbox: RESUME → NEED_PACKAGE → pełny PAYMENT_REPLAY odtwarza transfer z pierwotną ofertą, nawet w nowej sesji, bez drugiego podpisu monety. Utrata rezerwacji wymaga ponownej kontroli miejsca. Zmiana polityki po READY nie zmienia podpisanego body; bieżące odwołania i limity nadal obowiązują.
+- [ ] Podstawienie WalletCert bez podpisu SESSION_AUTH, powtórzenie podpisu ze starej sesji, zły portfel, zmieniony READY/RESUME, oferta lub coin_id są odrzucane. Dwa równoległe dostarczenia tego samego tx_id dają jeden inbox i jedno UTXO.
 - [ ] Wektory testowe: identyczne bajty CBOR i identyfikatory w Kotlinie i TypeScripcie, wzajemna weryfikacja podpisów.
 - [ ] Nowy klucz z wygasłym certyfikatem atestacji jest odrzucany, a dowód historyczny z certyfikatem, który wygasł po utworzeniu wyjścia, przechodzi.
 - [ ] Podział 100 na 30 + 70 i kolejny transfer offline działają; płatność 80,00 z monet 20,00 + 30,00 + 50,00 działa.
@@ -1381,6 +1510,8 @@ MVP jest ukończony, gdy spełnia kryteria P0 i P1.
 - [ ] Rozliczenie po odzyskaniu sieci jest idempotentne; wykup działa; ponowienie wykupu lub odświeżenia nie powoduje ponownej wypłaty ani emisji; konflikt w sieci MOCK jest wykrywany i skutkuje kwarantanną spornych monet z potomkami i blokadą portfela, bez automatycznego odwołania modelu ani certyfikatu pośredniego.
 - [ ] Rozliczenie zapisuje jako dowód kolejną gałąź po pierwszym odwołaniu, raport z już znanym konfliktem i raport od odwołanego portfela, bez wypłaty dla zablokowanego portfela; potomek w kwarantannie nie jest wypłacany ani odświeżany.
 - [ ] Odświeżenie monety ponad nowy limit daje emisję `REFRESH`, którą odbiorcy przyjmują; monetę z dowodem ponad limit P2P można odświeżyć przez upload w częściach.
+- [ ] Poprawny podpis Refresh z wygasłym/odwołanym certyfikatem celu zapisuje wydanie i ewentualny konflikt, ale nie emituje monety; pełne odwołanie certyfikatu/modelu przodka, także przez REFRESH, blokuje wykup/odświeżenie bez utraty dowodu.
+- [ ] Równoległe identyczne żądania wykupu/REFRESH po utracie odpowiedzi zwracają jeden utrwalony wynik; obcy portfel nie może odczytać wyniku przez podstawienie ID. Dwa różne podpisane wnioski w jednym raporcie nie powodują wypłaty; konflikt po zrealizowanym REFRESH obejmuje potomków, a retry nie tworzy nowej emisji.
 - [ ] Emitent po rozliczeniu przypisuje każdą monetę do portfela i pokazuje pełną historię jej obiegu.
 - [ ] Nowszy pakiet zaufania przechodzi offline przy płatności i jest stosowany przed walidacją tej płatności; pakiet podpisany innym kluczem niż przypięty klucz emitenta, z obcej sieci, starszy lub większy niż `max_trust_bytes` jest odrzucany.
 - [ ] Przestarzały pakiet zaufania wyświetla ostrzeżenie, ale nie blokuje płatności; odwołania z posiadanego pakietu nadal obowiązują.
