@@ -3,25 +3,45 @@ package pl.cherryjuice.otc.ui
 import org.junit.Assert.*
 import org.junit.Test
 import pl.cherryjuice.otc.attestation.HardwareProfile
+import java.util.concurrent.CancellationException
 
 class ActivationPreflightTest {
-    private val ready = ActivationPreflight(true, true, true, false, true)
-
-    @Test fun explicitProfileMayContinueToRegistration() {
-        assertNull(ready.failure(HardwareProfile.STRONGBOX))
-        assertNull(ready.failure(HardwareProfile.TEE))
-        assertNull(ready.copy(singleUse=false, limitedUse=true).failure(HardwareProfile.TEE))
+    @Test fun strongBoxWinsWithoutTryingTee() {
+        val attempts = mutableListOf<HardwareProfile>()
+        val chosen = ActivationPreflight(true).selectStrongest { attempts.add(it) }
+        assertEquals(HardwareProfile.STRONGBOX, chosen)
+        assertEquals(listOf(HardwareProfile.STRONGBOX), attempts)
     }
 
-    @Test fun registrationRequiresConnectivityAndLock() {
-        assertNotNull(ready.copy(online=false).failure(HardwareProfile.STRONGBOX))
-        assertNotNull(ready.copy(secureLock=false).failure(HardwareProfile.STRONGBOX))
+    @Test fun teeMustIndependentlyPassAfterStrongBoxFailure() {
+        val attempts = mutableListOf<HardwareProfile>()
+        val chosen = ActivationPreflight(true).selectStrongest {
+            attempts.add(it)
+            if (it == HardwareProfile.STRONGBOX) error("Unavailable")
+        }
+        assertEquals(HardwareProfile.TEE, chosen)
+        assertEquals(listOf(HardwareProfile.STRONGBOX, HardwareProfile.TEE), attempts)
     }
 
-    @Test fun noSilentDowngradeOrSoftwareFallback() {
-        assertNotNull(ready.copy(strongBox=false).failure(HardwareProfile.STRONGBOX))
-        assertNull(ready.copy(strongBox=false).failure(HardwareProfile.TEE))
-        assertNull(ready.copy(singleUse=false, limitedUse=false).failure(HardwareProfile.TEE))
-        assertNull(ready.copy(singleUse=false, limitedUse=false).failure(HardwareProfile.STRONGBOX))
+    @Test fun bothFailuresMeanIncompatibleNotSoftwareFallback() {
+        assertNull(ActivationPreflight(true).selectStrongest { error("Unavailable") })
+    }
+
+    @Test fun missingSecureLockPreventsProbe() {
+        var attempted = false
+        assertNull(ActivationPreflight(false).selectStrongest { attempted = true })
+        assertFalse(attempted)
+    }
+
+    @Test fun cancellationNeverTriggersDowngrade() {
+        val attempts = mutableListOf<HardwareProfile>()
+        try {
+            ActivationPreflight(true).selectStrongest {
+                attempts.add(it)
+                throw CancellationException("Cancelled")
+            }
+            fail("Expected cancellation")
+        } catch (_: CancellationException) {}
+        assertEquals(listOf(HardwareProfile.STRONGBOX), attempts)
     }
 }
