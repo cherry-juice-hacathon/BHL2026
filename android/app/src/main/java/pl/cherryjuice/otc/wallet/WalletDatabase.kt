@@ -40,7 +40,7 @@ internal class WalletDatabase(context: Context, name: String) :
             "CREATE TABLE dependencies(coin_id TEXT NOT NULL REFERENCES coins(id), ancestor TEXT NOT NULL, PRIMARY KEY(coin_id,ancestor))",
             "CREATE INDEX dependencies_ancestor ON dependencies(ancestor)",
             "CREATE TABLE offers(id TEXT PRIMARY KEY, expected BLOB NOT NULL, alias TEXT NOT NULL UNIQUE, bound_tx TEXT)",
-            "CREATE TABLE transfers(id TEXT PRIMARY KEY, body BLOB NOT NULL, bundle BLOB NOT NULL, ready BLOB NOT NULL, expected BLOB NOT NULL, change_alias TEXT, peer TEXT NOT NULL, state TEXT NOT NULL)",
+            "CREATE TABLE transfers(id TEXT PRIMARY KEY, body BLOB NOT NULL, bundle BLOB NOT NULL, ready BLOB NOT NULL, expected BLOB NOT NULL, change_alias TEXT UNIQUE, peer TEXT NOT NULL, state TEXT NOT NULL)",
             "CREATE TABLE transfer_inputs(tx_id TEXT NOT NULL REFERENCES transfers(id), coin_id TEXT NOT NULL REFERENCES coins(id), state TEXT NOT NULL, witness BLOB, PRIMARY KEY(tx_id,coin_id))",
             "CREATE TABLE outbox(tx_id TEXT PRIMARY KEY REFERENCES transfers(id), signed_tx BLOB NOT NULL, state TEXT NOT NULL)",
             "CREATE TABLE prepared(tx_id TEXT PRIMARY KEY, offer_id TEXT NOT NULL UNIQUE REFERENCES offers(id), body BLOB NOT NULL, bundle BLOB NOT NULL, ready BLOB NOT NULL, amount TEXT NOT NULL, expires INTEGER NOT NULL, state TEXT NOT NULL)",

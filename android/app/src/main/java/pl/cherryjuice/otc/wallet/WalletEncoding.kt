@@ -35,3 +35,15 @@ internal fun historyWithTransaction(bundle:ByteArray, signed:ByteArray):ByteArra
     return ProtocolSchema.encode(Type.PROOF_BUNDLE,Cbor.Dict(graph.values+
         (uint(1) to Cbor.Dict(table+(key to transaction.toCbor(structuralLimits))))),structuralLimits,storageLimits)
 }
+
+/** Exact maximum sum of the three canonical FINAL components; envelope framing is extra.
+ * Signature bytes are placeholders used only for size estimation, never transmitted.
+ */
+internal fun minimumFinalBytes(bundle:ByteArray,body:TxBody,e:ExpectedPayment):Long {
+    val dummy=Bytes.of(ByteArray(72))
+    val transaction=encode(Transaction(body,body.inputs.map { Witness(it,dummy) }).toCbor(structuralLimits))
+    val id=ProtocolIds.txId(body,structuralLimits)
+    val ready=encode(record(record(uint(1),b(body.networkId),e.originalSession,b(id),b(ProtocolIds.coinId(id,0uL)),
+        b(body.offerId),b(e.peerWalletId),b(e.receiverWalletId)),b(dummy)))
+    return bundle.size.toLong()+transaction.size+ready.size
+}

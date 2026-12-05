@@ -3,7 +3,7 @@ package pl.cherryjuice.otc.wallet
 import pl.cherryjuice.otc.protocol.*
 
 enum class CoinState {
-    AVAILABLE, PREPARED, SIGNING, SIGNATURE_SAVED, SIGNED_PENDING, DELIVERED, SETTLED, UNCERTAIN, LOST, QUARANTINED
+    AVAILABLE, PREPARED, SIGNING, SIGNATURE_SAVED, SIGNED_PENDING, DELIVERED, SETTLED, SPENT_KNOWN, UNCERTAIN, LOST, QUARANTINED
 }
 
 data class LocalCoin(val coin: Coin, val alias: String, val state: CoinState, val proofBytes: Int)

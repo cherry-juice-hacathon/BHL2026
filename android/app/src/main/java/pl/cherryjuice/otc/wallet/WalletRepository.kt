@@ -56,7 +56,8 @@ class WalletRepository internal constructor(
     }
     private fun available(d:SQLiteDatabase,t:ProofTrust)=coins(d).filter {
         it.state==CoinState.AVAILABLE && walletId !in t.revokedWallets &&
-            keyMatches(it.alias,it.coin.output.ownerSpki) && !quarantined(d,it.coin.coinId,t)
+            keyMatches(it.alias,it.coin.output.ownerSpki) && !quarantined(d,it.coin.coinId,t) &&
+            d.one("SELECT 1 FROM spends WHERE coin_id=?",it.coin.coinId.hex()) { true }!=true
     }
     private fun held(d:SQLiteDatabase)=ProtocolSchema.checkedSum(coins(d).filter {
         it.state in setOf(CoinState.AVAILABLE,CoinState.PREPARED,CoinState.SIGNING,CoinState.SIGNATURE_SAVED,
@@ -87,7 +88,7 @@ class WalletRepository internal constructor(
         require(raw[1].dict().values.isEmpty() && raw[0].dict().values.size==1)
         val mint=Mint.fromCbor(raw[0].dict().values.getValue(b(coin.originId)),structuralLimits)
         require(mint.body.kind==MintKind.ISSUE)
-        require(graph.coins.keys.none { it in t.quarantinedCoins })
+        require((graph.coins.keys+graph.inputIds).none { it in t.quarantinedCoins || locallyQuarantined(d,it) })
         require(coin.output.ownerWalletId==walletId)
         requireLocalKey(alias,coin.output.ownerSpki)
         if(d.one("SELECT 1 FROM coins WHERE id=?",coinId.hex()) { true }==true) return@write false
@@ -104,6 +105,9 @@ class WalletRepository internal constructor(
         require(ob[2].bytesValue()==sessionId(expected) && expected.receiverChallenge.size==32)
         requireLocalKey(alias,ob[5].bytesValue())
         val id=ProtocolIds.offerId(ob)
+        require(d.one("SELECT 1 FROM transfers WHERE change_alias=?",alias) { true }!=true)
+        require(d.one("SELECT 1 FROM coins WHERE alias=?",alias) { true }!=true ||
+            d.one("SELECT 1 FROM offers WHERE id=? AND alias=?",id.hex(),alias) { true }==true)
         val encoded=expectedBytes(expected)
         val old=d.one("SELECT expected,alias FROM offers WHERE id=?",id.hex()) { it.getBlob(0) to it.getString(1) }
         if(old==null) d.insertRow("offers","id" to id.hex(),"expected" to encoded,"alias" to alias)
@@ -137,6 +141,7 @@ class WalletRepository internal constructor(
             if(existing==null) d.insertRow("spends","coin_id" to s.coinId.hex(),"tx_id" to s.txId.hex(),
                 "body" to encode(s.body),"witness" to s.witness.copy())
             else require(existing==s.txId.hex())
+            d.setState("coins","SPENT_KNOWN","id=? AND state IN (\'AVAILABLE\',\'QUARANTINED\')",s.coinId.hex())
         }
     }
     /** Conflict rows commit independently of rejection: no exception is thrown after insertion. */
@@ -150,9 +155,11 @@ class WalletRepository internal constructor(
             d.execSQL("UPDATE coins SET state='QUARANTINED' WHERE state='AVAILABLE' AND id IN (SELECT coin_id FROM dependencies WHERE ancestor=?)",arrayOf(a.coinId.hex()))
         }
     }
+    private fun locallyQuarantined(d:SQLiteDatabase,id:Bytes)=
+        d.one("SELECT 1 FROM quarantine WHERE coin_id=?",id.hex()) { true }==true
     private fun acceptance(d:SQLiteDatabase,graph:VerifiedGraph,t:ProofTrust,o:Offer,fullSize:Int):AcceptanceResult {
         val localIds=coins(d).map { it.coin.coinId }.toSet()
-        if((graph.coins.keys+graph.inputIds).any { id -> d.one("SELECT 1 FROM quarantine WHERE coin_id=?",id.hex()) { true }==true })
+        if((graph.coins.keys+graph.inputIds).any { id -> locallyQuarantined(d,id) })
             return AcceptanceResult.Rejected("Locally quarantined ancestry")
         return verifier.checkCurrentAcceptance(graph,t,LocalAcceptanceState(held(d),reserved(d,graph.txId),localIds,
             o.bound,keyMatches(o.alias,graph.receiverCoin!!.output.ownerSpki),spends(d)),fullSize)
@@ -182,8 +189,7 @@ class WalletRepository internal constructor(
             Triple(it.getBlob(0),it.getBlob(1),it.getBlob(2)) }
         if(existing!=null) require(existing.first.contentEquals(bodyBytes) && existing.second.contentEquals(bundle))
         val size=fullEnvelopeUpperBound
-        val minimum=bodyBytes.size.toLong()+bundle.size+body.inputs.size*110L+512L
-        require(size.toLong()>=minimum) { "Incomplete full envelope bound" }
+        require(size.toLong()>=minimumFinalBytes(bundle,body,o.expected)) { "Incomplete full envelope bound" }
         when(val result=acceptance(d,graph,t,o,size)) {
             is AcceptanceResult.Conflict -> { conflicts(d,result.evidence); return@write null }
             is AcceptanceResult.Rejected -> return@write null
@@ -234,6 +240,23 @@ class WalletRepository internal constructor(
         ReceiveResult.Accepted(AcceptedPayment(id,coin.coinId,originalSession,peer),false)
     }
 
+    /** Short authenticated RESUME can recover an existing ACK without revalidating the old graph. */
+    fun acceptedForResume(txId:Bytes,coinId:Bytes,peer:Bytes,originalSession:Bytes):AcceptedPayment?=db.write { d ->
+        val rec=d.one("SELECT coin_id,session_id,peer FROM inbox WHERE tx_id=?",txId.hex()) {
+            AcceptedPayment(txId,it.getString(0).idBytes(),it.getString(1).idBytes(),it.getString(2).idBytes())
+        } ?: return@write null
+        require(rec.coinId==coinId && rec.peer==peer && rec.originalSessionId==originalSession)
+        rec
+    }
+    fun conflictEvidence():List<SpendConflict> = db.write { d ->
+        val result=mutableListOf<SpendConflict>()
+        d.rows("SELECT coin_id,tx_a,tx_b,body_a,witness_a,body_b,witness_b FROM conflicts WHERE reported=0") { c ->
+            val id=c.getString(0).idBytes()
+            result.add(SpendConflict(SignedSpend(id,c.getString(1).idBytes(),decode(c.getBlob(3)),Bytes.of(c.getBlob(4))),
+                SignedSpend(id,c.getString(2).idBytes(),decode(c.getBlob(5)),Bytes.of(c.getBlob(6)))))
+        }
+        result
+    }
     /** Release capacity only, never release the offer-to-transaction binding. */
     fun expireReservations():Int=db.write { d ->
         d.update("prepared",values("state" to "EXPIRED"),"state='RESERVED' AND expires<=?",arrayOf(System.currentTimeMillis().toString()))
@@ -241,13 +264,15 @@ class WalletRepository internal constructor(
 
     /** Sender: lock the exact verified transaction and receipt before any hardware signing. */
     fun prepareOutgoing(bundle:ByteArray,bodyBytes:ByteArray,ready:ByteArray,
-                        expected:ExpectedPayment,changeAlias:String?):Bytes=db.write { d ->
+                        expected:ExpectedPayment,changeAlias:String?,fullEnvelopeUpperBound:Int):Bytes=db.write { d ->
         val t=trust(); val p=policy(t)
         val body=txBody(bodyBytes); val id=ProtocolIds.txId(body,structuralLimits)
         require(expected.peerWalletId==walletId && expected.receiverWalletId!=walletId)
         val graph=verifier.prepare(bundle,bodyBytes,expected,t)
         require(graph.payer==walletId && graph.receiver !in t.revokedWallets && walletId !in t.revokedWallets)
-        require((graph.coins.keys+graph.inputIds).none { it in t.quarantinedCoins })
+        require((graph.coins.keys+graph.inputIds).none { it in t.quarantinedCoins || locallyQuarantined(d,it) })
+        val known=spends(d)
+        require(graph.signedSpends.none { known[it.coinId]?.txId?.let { prior -> prior!=it.txId }==true })
         val existing=d.one("SELECT body,bundle,ready,expected,change_alias FROM transfers WHERE id=?",id.hex()) { c ->
             listOf(c.getBlob(0),c.getBlob(1),c.getBlob(2),c.getBlob(3),
                 if(c.isNull(4)) ByteArray(0) else c.getString(4).toByteArray())
@@ -264,7 +289,7 @@ class WalletRepository internal constructor(
             rb[6].bytesValue()==walletId && rb[7].bytesValue()==expected.receiverWalletId)
         val cert=decode(bundle)[6].dict().values.getValue(b(expected.receiverWalletId)).dict()
         require(Ecdsa.verify(cert[2].bytesValue().copy(),ProtocolIds.readyMessage(rb),receipt[1].bytesValue().copy()))
-        require(bundle.size.toLong()+bodyBytes.size+ready.size+body.inputs.size*110L+512L<=p.maxBundleBytes)
+        require(fullEnvelopeUpperBound.toLong()>=minimumFinalBytes(bundle,body,expected) && fullEnvelopeUpperBound<=p.maxBundleBytes)
         val local=available(d,t).associateBy { it.coin.coinId }
         body.inputs.forEach { input ->
             require(local[input]?.coin==graph.coins[input] && local.containsKey(input))
@@ -274,6 +299,7 @@ class WalletRepository internal constructor(
         if(changeAlias!=null) {
             requireLocalKey(changeAlias,body.outputs[1].ownerSpki)
             require(d.one("SELECT 1 FROM coins WHERE alias=?",changeAlias) { true }!=true)
+            require(d.one("SELECT 1 FROM offers WHERE alias=?",changeAlias) { true }!=true)
         }
         d.insertRow("transfers","id" to id.hex(),"body" to bodyBytes,"bundle" to bundle,"ready" to ready,
             "expected" to expectedBytes(expected),"change_alias" to changeAlias,"peer" to expected.receiverWalletId.hex(),"state" to "PREPARED")
@@ -287,6 +313,8 @@ class WalletRepository internal constructor(
     fun beginSigning(txId:Bytes,coinId:Bytes):SigningTicket=db.write { d ->
         val t=trust(); policy(t)
         require(walletId !in t.revokedWallets && !quarantined(d,coinId,t))
+        require(d.one("SELECT 1 FROM spends WHERE coin_id=?",coinId.hex()) { true }!=true)
+        require(d.one("SELECT 1 FROM transfer_inputs WHERE tx_id=? AND state=\'SIGNING\'",txId.hex()) { true }!=true)
         val transfer=d.one("SELECT peer,state FROM transfers WHERE id=?",txId.hex()) { it.getString(0).idBytes() to it.getString(1) }
             ?: error("Unknown transfer")
         require(transfer.first !in t.revokedWallets && transfer.second in setOf("PREPARED","SIGNING"))
@@ -305,6 +333,8 @@ class WalletRepository internal constructor(
         check(d.update("transfer_inputs",values("state" to "SIGNATURE_SAVED","witness" to signature),
             "tx_id=? AND coin_id=? AND state IN ('SIGNING','UNCERTAIN')",arrayOf(ticket.txId.hex(),ticket.coinId.hex()))==1)
         check(d.setState("coins","SIGNATURE_SAVED","id=? AND tx_id=? AND state IN ('SIGNING','UNCERTAIN')",ticket.coinId.hex(),ticket.txId.hex())==1)
+        if(d.one("SELECT 1 FROM transfer_inputs WHERE tx_id=? AND state IN ('UNCERTAIN','LOST')",ticket.txId.hex()) { true }!=true)
+            d.setState("transfers","SIGNING","id=?",ticket.txId.hex())
     }
     fun signingFailed(ticket:SigningTicket,lost:Boolean=false)=db.write { d ->
         val state=if(lost) "LOST" else "UNCERTAIN"
@@ -327,8 +357,19 @@ class WalletRepository internal constructor(
         d.setState("transfers","CANCELLED","id=?",txId.hex())
         true
     }
+    /** A lost input makes the whole intent unfinishable. Release only never-attempted inputs. */
+    fun abandonLost(txId:Bytes):Boolean=db.write { d ->
+        if(d.one("SELECT 1 FROM transfer_inputs WHERE tx_id=? AND state=\'LOST\'",txId.hex()) { true }!=true ||
+            d.one("SELECT 1 FROM transfer_inputs WHERE tx_id=? AND state=\'SIGNING\'",txId.hex()) { true }==true) return@write false
+        d.update("coins",values("state" to "AVAILABLE","tx_id" to null),"tx_id=? AND state=\'PREPARED\'",arrayOf(txId.hex()))
+        d.setState("coins","LOST","tx_id=? AND state IN (\'SIGNATURE_SAVED\',\'UNCERTAIN\')",txId.hex())
+        d.setState("transfer_inputs","CANCELLED","tx_id=? AND state=\'PREPARED\'",txId.hex())
+        d.setState("transfer_inputs","LOST","tx_id=? AND state IN (\'SIGNATURE_SAVED\',\'UNCERTAIN\')",txId.hex())
+        d.setState("transfers","LOST","id=?",txId.hex())
+        true
+    }
     /** Assemble only the stored witnesses, verify FINAL, atomically persist outbox and change. */
-    fun commitSigned(txId:Bytes):PendingDelivery=db.write { d ->
+    fun commitSigned(txId:Bytes):PendingDelivery?=db.write { d ->
         pending(d,txId)?.let { return@write it }
         val row=d.one("SELECT body,bundle,ready,expected,change_alias FROM transfers WHERE id=?",txId.hex()) { c ->
             Outgoing(c.getBlob(0),c.getBlob(1),c.getBlob(2),expectedFrom(c.getBlob(3)),if(c.isNull(4)) null else c.getString(4))
@@ -341,9 +382,11 @@ class WalletRepository internal constructor(
         }
         val signed=encode(Transaction(body,witnesses).toCbor(structuralLimits))
         val t=trust(); policy(t)
-        val graph=verifier.finalizePayment(row.bundle,signed,row.ready,row.expected,t)
+        val graph=try { verifier.finalizePayment(row.bundle,signed,row.ready,row.expected,t) }
+            catch(c:GraphConflict) { conflicts(d,c.conflicts); return@write null }
         val known=spends(d)
-        require(graph.signedSpends.none { s -> known[s.coinId]?.txId?.let { it!=s.txId }==true })
+        val found=graph.signedSpends.mapNotNull { spend -> known[spend.coinId]?.takeIf { it.txId!=spend.txId }?.let { SpendConflict(it,spend) } }
+        if(found.isNotEmpty()) { conflicts(d,found); return@write null }
         if(body.outputs.size==2) {
             val change=graph.coins.getValue(ProtocolIds.coinId(txId,1uL))
             insertCoin(d,change,requireNotNull(row.changeAlias),historyWithTransaction(row.bundle,signed),graph.coins.keys+graph.inputIds)
