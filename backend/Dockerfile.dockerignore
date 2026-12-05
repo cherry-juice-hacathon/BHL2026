@@ -1,0 +1,16 @@
+*
+!backend/
+!backend/package.json
+!backend/package-lock.json
+!backend/src/
+!backend/src/**
+!backend/test/
+!backend/test/**
+!backend/tsconfig*.json
+!backend/nest-cli.json
+!backend/jest*
+!tests/
+!tests/protocol-vectors.json
+**/*.pem
+**/*.key
+**/.env*
