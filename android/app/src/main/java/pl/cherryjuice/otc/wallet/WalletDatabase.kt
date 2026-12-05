@@ -32,7 +32,7 @@ internal fun SQLiteDatabase.setState(table: String, state: String, where: String
 
 /** Single private database per network and wallet. No destructive migration. */
 internal class WalletDatabase(context: Context, name: String) :
-    SQLiteOpenHelper(context.applicationContext,name,null,4) {
+    SQLiteOpenHelper(context.applicationContext,name,null,5) {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         listOf(
@@ -52,12 +52,21 @@ internal class WalletDatabase(context: Context, name: String) :
             "CREATE TABLE settlement_queue(id TEXT PRIMARY KEY, coin_id TEXT NOT NULL REFERENCES coins(id), kind TEXT NOT NULL, body BLOB NOT NULL, target_alias TEXT UNIQUE, target_bundle BLOB, signature BLOB, result BLOB, state TEXT NOT NULL)",
             "CREATE TABLE conflict_packages(hash TEXT PRIMARY KEY, bundle BLOB NOT NULL)"
         ).forEach { db.execSQL(it) }
+        addHistoryTimes(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        require(oldVersion in 1..3 && newVersion==4) { "Explicit wallet migration required" }
+        require(oldVersion in 1..4 && newVersion==5) { "Explicit wallet migration required" }
         if(oldVersion==1) db.execSQL("CREATE TABLE trust_state(id INTEGER PRIMARY KEY CHECK(id=1), package BLOB NOT NULL)")
         if(oldVersion<=2) db.execSQL("CREATE TABLE settlement_queue(id TEXT PRIMARY KEY, coin_id TEXT NOT NULL REFERENCES coins(id), kind TEXT NOT NULL, body BLOB NOT NULL, target_alias TEXT UNIQUE, target_bundle BLOB, signature BLOB, result BLOB, state TEXT NOT NULL)")
-        db.execSQL("CREATE TABLE conflict_packages(hash TEXT PRIMARY KEY, bundle BLOB NOT NULL)")
+        if(oldVersion<=3) db.execSQL("CREATE TABLE conflict_packages(hash TEXT PRIMARY KEY, bundle BLOB NOT NULL)")
+        addHistoryTimes(db)
+    }
+
+    private fun addHistoryTimes(db:SQLiteDatabase) {
+        // Existing records have no timestamp; leave them unknown instead of fabricating a date.
+        db.execSQL("CREATE TABLE payment_history_time(tx_id TEXT NOT NULL,direction TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(tx_id,direction))")
+        db.execSQL("CREATE TRIGGER payment_history_out AFTER INSERT ON transfers BEGIN INSERT INTO payment_history_time VALUES(NEW.id,'OUT',CAST(strftime('%s','now') AS INTEGER)*1000); END")
+        db.execSQL("CREATE TRIGGER payment_history_in AFTER INSERT ON inbox BEGIN INSERT INTO payment_history_time VALUES(NEW.tx_id,'IN',CAST(strftime('%s','now') AS INTEGER)*1000); END")
     }
 
     fun <T> write(block:(SQLiteDatabase)->T): T {
