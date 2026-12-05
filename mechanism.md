@@ -4,7 +4,7 @@
 **Wersja:** 0.2 — specyfikacja MVP na hackathon (zastępuje 0.1)
 **Status:** niezaudytowany projekt badawczy; wyłącznie pieniądz demonstracyjny (OTC-TEST).
 
-> **Zmiany względem 0.1:** warstwa rozliczenia i wykrywania konfliktów po odzyskaniu sieci, limity ryzyka (wartość, posiadanie, liczba przeskoków, ważność), certyfikaty portfeli i podpisane oferty (odpowiedzialność), lista dozwolonych modeli w atestacji, profil TEE obok StrongBox, transport Google Nearby Connections, uproszczone kodowanie kanoniczne, rozsyłanie pakietu zaufania przy okazji płatności, wyniki testu sprzętu, interfejs, technologie i rejestr decyzji projektowych.
+> **Zmiany względem 0.1:** scenariusz płatności podczas awarii infrastruktury, warstwa rozliczenia i wykrywania konfliktów po odzyskaniu sieci, limity ryzyka (wartość, posiadanie, liczba przeskoków, ważność), certyfikaty portfeli i podpisane oferty (odpowiedzialność), lista dozwolonych modeli w atestacji, profil TEE obok StrongBox, transport Google Nearby Connections, uproszczone kodowanie kanoniczne, rozsyłanie pakietu zaufania przy okazji płatności, wyniki testu sprzętu, interfejs, technologie i rejestr decyzji projektowych.
 
 ## Spis treści
 
@@ -42,7 +42,13 @@ OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfon
 
 **Kluczowa idea:** każde niewydane wyjście transakcji (UTXO) jest związane z nieeksportowalnym, sprzętowym kluczem ECDSA o budżecie **jednego podpisu**. Dane monet są kopiowalne, ale możliwość ich wydania nie — przy spełnieniu założeń sprzętowych.
 
-**Druga linia obrony:** offline nie da się udowodnić braku podwójnego wydania w ogólnym przypadku. Dlatego każdy portfel, który odzyska sieć, przesyła historię do emitenta. Dwa różne ważne wydania tej samej monety są kryptograficznym dowodem złamania założenia sprzętowego: emitent wstrzymuje gałęzie, wycofuje zaufanie do urządzenia lub modelu i rozsyła odwołania. **Limity** (wartość, posiadanie, liczba przeskoków, ważność) ograniczają skalę możliwej szkody.
+**Płatność nie zależy od serwera:** przyjęcie i dalsze wydanie poprawnie zweryfikowanej monety offline **nie wymaga** synchronizacji, autoryzacji ani potwierdzenia serwera. Odbiorca decyduje wyłącznie na podstawie lokalnej weryfikacji historii, podpisów i atestacji (§9) oraz posiadanego pakietu zaufania.
+
+**Pierwsza linia obrony — zapobieganie offline:** sprzętowy limit jednego podpisu na każdą monetę.
+
+**Druga linia obrony — wykrywanie po odzyskaniu łączności:** offline nie da się wykluczyć podwójnego wydania w każdych warunkach. Dlatego każdy portfel, który odzyska sieć, przesyła historię do emitenta. Emitent wykrywa konflikt dopiero wtedy, gdy otrzyma **obie** sprzeczne historie tej samej monety — mogą dotrzeć z różnych portfeli i w różnym czasie, a jeśli posiadacz jednej gałęzi nigdy się nie rozliczy, konflikt pozostanie niewykryty. Dwa różne ważne wydania tej samej monety są kryptograficznym dowodem złamania założenia sprzętowego: emitent rejestruje dowód, oznacza gałęzie jako sporne, wycofuje zaufanie do urządzenia, modelu lub portfela i rozsyła odwołania. **Późniejsze wykrycie nie cofa strat poniesionych już offline** — ogranicza jedynie dalsze szkody.
+
+**Trzecia linia obrony — limity** (wartość, posiadanie, liczba przeskoków, ważność): ograniczają skalę i czas trwania możliwej szkody.
 
 **MVP:**
 - Android API 31+ (testowane na API 36), profil sprzętowy StrongBox lub TEE z potwierdzonym sprzętowym limitem użyć,
@@ -51,6 +57,31 @@ OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfon
 - serwer emitenta i rozliczeń oraz panel emitenta.
 
 **Poza zakresem:** prawdziwe PLN, rozliczenia bankowe, anonimowość, iOS z równoważną gwarancją, niezawodne odzyskiwanie utraconych środków, bezterminowa praca bez odświeżania zaufania.
+
+### 1.1 Scenariusz: płatności podczas awarii infrastruktury
+
+Podczas rozległej awarii zasilania lub sieci nie działają terminale płatnicze, bankomaty, bankowość mobilna ani Internet. Gotówki jest mało, a zwykłe płatności — za zakupy, usługi czy między znajomymi — przestają być możliwe.
+
+OTC pozwala wtedy płacić telefonem: środki otrzymane od emitenta przed awarią można przekazać innej osobie w bezpośrednim kontakcie, a odbiorca może je od razu wydać dalej. Po powrocie łączności portfele rozliczają się z emitentem, który wykrywa ewentualne podwójne wydania.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant E as Emitent
+    participant A as Portfel A
+    participant B as Portfel B
+    participant C as Portfel C
+    Note over E,A: Łączność dostępna
+    E->>A: Rejestracja portfela i emisja 100,00
+    Note over A,C: Awaria infrastruktury, brak Internetu
+    A->>B: Płatność 30,00 (Nearby, offline)
+    B->>C: Płatność 30,00 otrzymanymi środkami (offline)
+    Note over A,C: Pakiet zaufania i odwołania wędrują przy okazji płatności
+    Note over E,C: Łączność wraca
+    B->>E: Rozliczenie historii
+    C->>E: Rozliczenie i wykup 30,00
+    E->>E: Wykrywanie konfliktów, aktualizacja panelu
+```
 
 ---
 
@@ -100,7 +131,7 @@ flowchart TB
 | Serwer emitenta (`backend/`, NestJS) | Rejestracja portfeli, emisja, rejestr wydanych monet, wykrywanie konfliktów, odwołania |
 | Panel emitenta | Emisja, obieg, wykup, konflikty, wersja pakietu zaufania |
 
-Emitent **nie uczestniczy w zwykłych płatnościach**. Jest potrzebny do kontroli podaży, rozliczenia i reakcji na naruszenia. Jego uprawnienia można docelowo rozproszyć (np. podpis progowy), lecz nie jest to część MVP.
+Emitent **nie uczestniczy w zwykłych płatnościach**, a jego dostępność nie jest warunkiem przyjęcia ani dalszego wydania monety. Jest potrzebny do kontroli podaży, rozliczenia i reakcji na naruszenia. Jego uprawnienia można docelowo rozproszyć (np. podpis progowy), lecz nie jest to część MVP.
 
 ---
 
@@ -118,7 +149,7 @@ Atakujący może modyfikować aplikację i zwykły system operacyjny, kopiować 
 
 Warunek sprzętowy jest **hipotezą potwierdzaną na konkretnych modelach**, nie gwarancją dla każdego Androida (wyniki: §6.2). Zwykła baza danych nie jest mechanizmem antyrollback.
 
-**Druga linia — wykrywanie i reakcja (§11, §12):** jeśli założenie sprzętowe zawiedzie, podwójne wydanie zostanie wykryte przy pierwszym rozliczeniu obu gałęzi. Konflikt jest dowodem kryptograficznym, wskazuje model i portfel, a odwołanie rozchodzi się także offline, przy okazji kolejnych płatności.
+**Druga linia — wykrywanie i reakcja (§11, §12):** jeśli założenie sprzętowe zawiedzie, podwójne wydanie zostanie wykryte dopiero wtedy, gdy emitent otrzyma obie sprzeczne gałęzie. Konflikt jest dowodem kryptograficznym, wskazuje model i portfel, a odwołanie rozchodzi się także offline, przy okazji kolejnych płatności. Wykrycie nie cofa strat poniesionych offline przed rozejściem się odwołania.
 
 **Trzecia linia — limity (§13):** wartość pojedynczego wyjścia, posiadanie offline, liczba przeskoków od emisji i czas ważności ograniczają skalę i czas trwania szkody.
 
@@ -813,7 +844,7 @@ Saldo dostępne to suma unikalnych własnych, zweryfikowanych UTXO bez blokady, 
 | Klon na inne urządzenie | Nieeksportowalny klucz |
 | Fałszywy certyfikat lub emulator | Walidacja korzenia, SPKI, challenge, profilu i listy modeli |
 | Programowy limit użycia | Odrzucenie bez `[405]` w hardwareEnforced |
-| Złamanie sprzętu jednego modelu | Konflikt jako dowód → kwarantanna, odwołanie modelu lub certyfikatu, blokada portfela; limity z §13 |
+| Złamanie sprzętu jednego modelu | Po otrzymaniu obu gałęzi: konflikt jako dowód → kwarantanna, odwołanie modelu lub certyfikatu, blokada portfela; limity z §13. Nie cofa strat poniesionych offline |
 | Przestarzały pakiet zaufania | Rozsyłanie przy płatnościach; obniżony limit przyjęcia |
 | Podszycie się pod odbiorcę | Certyfikat portfela wystawiony przez emitenta, nazwa na ekranie, porównanie tokenu |
 | Przekaźnik radiowy (relay) / MITM | Porównanie tokenu na obu ekranach, oferta związana z sesją |
