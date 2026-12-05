@@ -17,7 +17,7 @@ The tracker describes code present in this revision, including the current PR. *
 | A4. Wallet and storage | Partial | SQLite UTXO and proof storage; mint import; balance and deterministic selection; immutable intents and per-input signature journal; reservations, prepared READY, inbox/outbox, local conflict/quarantine, recovery and ACK verification | Run tests; wallet registration and authenticated trust store; proof bundle construction; missing-prepared PAYMENT_REPLAY; complete conflict evidence export; encryption and storage optimization | `wallet/` / current PR |
 | A5. Nearby Connections | Partial | Foreground point-to-point discovery/advertising, explicit token confirmation, bounded bytes/stream transfer, runtime permission list and lifecycle close | SESSION_AUTH/RESUME in protocol engine, actual permission UI and two-device tests | transport/ |
 | A6. Payment engine | Not started | — (building blocks in A1–A4) | Connect UI/signing/transport/wallet; full PREPARE–READY–sign–FINAL–ACK, multi-input, retry, crash recovery and change | Z7–Z10 |
-| A7. Issuer and settlement client | Not started | — (protocol models available) | Registration, mint requests, authenticated monotonic trust storage, TRUST_SYNC, settlement, redeem and refresh | Z5, Z11–Z13 |
+| A7. Issuer and settlement client | Partial | Pinned trust-package and signed policy verifier, monotonic SQLite trust store, wallet certificate verifier, proposed HTTPS CBOR API adapter | Backend agreement/endpoints, registration/mint workflows, settlement chunk protocol, redeem/refresh, tests | issuer/, wallet/TrustStore.kt |
 | A8. Wallet UI | Not started | Diagnostic UI only (A0) | Home, Pay, Receive, Settle, history, offline/error states | Z16 |
 
 **Next Android stage:** A6 — Payment engine and authenticated sessions. A4 integration and testing remain open; A6 will connect the wallet journal and actual signer to authenticated transport. Backend issuer API and signed trust store can proceed in parallel.
@@ -37,7 +37,7 @@ The tracker describes code present in this revision, including the current PR. *
 | Z9 | P0 | Durable state, retransmission, failures | Partial | SQLite journal, input states, reservations, inbox/outbox, restart recovery, short resume lookup | Full replay from missing preparation, fault-injection tests, signed recovery/export |
 | Z10 | P0 | User authentication | Partial | CoinSigner CryptoObject and durable SIGNING state | Connect signer to journal; physical auth/cancellation tests |
 | Z11 | P1 | Settlement/conflict detection | Partial | Local signed conflict records/quarantine | Server settlement and conflict evidence, upload/reporting |
-| Z12 | P1 | Trust package/TRUST_SYNC | Partial | Wire schemas and policy signatures | Signed trust verification, monotonic persistence, shared write lock and propagation |
+| Z12 | P1 | Trust package/TRUST_SYNC | Partial | Wire schemas, pinned signature checks, monotonic SQLite persistence with shared write lock | TRUST_SYNC exchange and tests |
 | Z13 | P1 | Redeem and refresh | Partial | Wire schemas and identifiers | Signing, durable request flow, ledger, retry and mint import |
 | Z14 | P1 | Issuer dashboard | Not started | — | Issuer audit view and conflict workflow |
 | Z15 | P1 | Separate MOCK network | Not started | — | Isolated test network with demonstrable conflicting spends; synthetic test keys do not count |
