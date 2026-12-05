@@ -67,6 +67,7 @@ internal class WalletDatabase(context: Context, name: String) :
         db.execSQL("CREATE TABLE payment_history_time(tx_id TEXT NOT NULL,direction TEXT NOT NULL,created_at INTEGER NOT NULL,PRIMARY KEY(tx_id,direction))")
         db.execSQL("CREATE TRIGGER payment_history_out AFTER INSERT ON transfers BEGIN INSERT INTO payment_history_time VALUES(NEW.id,'OUT',CAST(strftime('%s','now') AS INTEGER)*1000); END")
         db.execSQL("CREATE TRIGGER payment_history_in AFTER INSERT ON inbox BEGIN INSERT INTO payment_history_time VALUES(NEW.tx_id,'IN',CAST(strftime('%s','now') AS INTEGER)*1000); END")
+        db.execSQL("CREATE TRIGGER payment_history_online AFTER INSERT ON settlement_queue BEGIN INSERT INTO payment_history_time VALUES(NEW.id,NEW.kind,CAST(strftime('%s','now') AS INTEGER)*1000); END")
     }
 
     fun <T> write(block:(SQLiteDatabase)->T): T {
