@@ -1,0 +1,13 @@
+import {Body,Controller,Header,Post,BadRequestException} from '@nestjs/common';
+import {Cbor,check,decode,encode} from '../protocol/cbor';
+import {Issuer} from './issuer';
+export function binary(body:unknown,fn:(v:Cbor)=>Cbor):Buffer{try{check(Buffer.isBuffer(body));return encode(fn(decode(body)));}catch(e){throw new BadRequestException('Invalid or ineligible protocol request');}}
+@Controller('v1')
+export class IssuerController{
+ constructor(private readonly issuer:Issuer){}
+ @Post('wallet/challenge') @Header('Content-Type','application/cbor') challenge(@Body() body:unknown){return binary(body,v=>this.issuer.registrationChallenge(v));}
+ @Post('wallet/register') @Header('Content-Type','application/cbor') register(@Body() body:unknown){return binary(body,v=>this.issuer.register(v));}
+ @Post('mint/challenge') @Header('Content-Type','application/cbor') mintChallenge(@Body() body:unknown){return binary(body,v=>this.issuer.mintChallenge(v));}
+ @Post('mint') @Header('Content-Type','application/cbor') mint(@Body() body:unknown){return binary(body,v=>this.issuer.mint(v));}
+ @Post('trust') @Header('Content-Type','application/cbor') trust(@Body() body:unknown){return binary(body,()=>this.issuer.trust());}
+}

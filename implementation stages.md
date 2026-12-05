@@ -28,11 +28,11 @@ The tracker describes code present in this revision, including the current PR. *
 |---|---|---|---|
 | B0. NestJS | Partial | Health endpoint | CI, deployment configuration |
 | B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Execute tests and Android interoperability |
-| B2. Issuer | Not started | — | Durable database, trust, attestation, registration and mint |
+| B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Hardware fixtures, deployment, tests, interoperability |
 | B3. Settlement | Not started | — | DAG evidence, conflict ledger, quarantine, redeem/refresh, upload |
 | B4. Dashboard API and demo | Not started | — | Admin API, audit view, isolated MOCK, CI |
 
-**Next backend stage:** B2 — issuer.
+**Next backend stage:** B3 — settlement.
 
 ## Specification tasks (all project components)
 
@@ -42,20 +42,20 @@ The tracker describes code present in this revision, including the current PR. *
 | Z2 | P0 | Hardware qualification | Partial | Diagnostic app and experimental observations in §6.2 | Full per-model/profile qualification and physical tests |
 | Z3 | P0 | Single-use keys and attestation | Partial | A1 crypto and attestation code | Build, tests, real device acceptance |
 | Z4 | P0 | Deterministic CBOR | Partial | Android and TypeScript codecs, schemas and shared vectors | Complete vectors, test execution and interoperability |
-| Z5 | P0 | Wallets, issuance and offers | Partial | Models, verification, local mint import and offer persistence | Issuer registration/mint endpoints, wallet cert persistence, end-to-end issuance |
+| Z5 | P0 | Wallets, issuance and offers | Partial | Models, verification, local mint import, offer persistence, issuer registration/mint endpoints | Wallet integration and end-to-end issuance |
 | Z6 | P0 | DAG, limits and bindings | Partial | ProofVerifier, local acceptance and conflict persistence | Full fixture coverage, authenticated trust, end-to-end tests, exportable evidence |
 | Z7 | P0 | Multi-input payment and change without ACK | Partial | Models, selection, per-input durable signatures, atomic outbox/change path | Actual CoinSigner orchestration, proof builder, end-to-end payment |
 | Z8 | P0 | Nearby transport | Not started | — | Local transport and authenticated session |
 | Z9 | P0 | Durable state, retransmission, failures | Partial | SQLite journal, input states, reservations, inbox/outbox, restart recovery, short resume lookup | Full replay from missing preparation, fault-injection tests, signed recovery/export |
 | Z10 | P0 | User authentication | Partial | CoinSigner CryptoObject and durable SIGNING state | Connect signer to journal; physical auth/cancellation tests |
 | Z11 | P1 | Settlement/conflict detection | Partial | Local signed conflict records/quarantine | Server settlement and conflict evidence, upload/reporting |
-| Z12 | P1 | Trust package/TRUST_SYNC | Partial | Wire schemas and policy signatures | Signed trust verification, monotonic persistence, shared write lock and propagation |
+| Z12 | P1 | Trust package/TRUST_SYNC | Partial | Wire schemas, signed issuer trust/policy publication | Android interoperability, propagation and administrative revocation |
 | Z13 | P1 | Redeem and refresh | Partial | Wire schemas and identifiers | Signing, durable request flow, ledger, retry and mint import |
 | Z14 | P1 | Issuer dashboard | Not started | — | Issuer audit view and conflict workflow |
 | Z15 | P1 | Separate MOCK network | Not started | — | Isolated test network with demonstrable conflicting spends; synthetic test keys do not count |
 | Z16 | P1 | Wallet interface | Not started | Diagnostic UI only | User-facing payment screens |
 
-Backend: NestJS, health, protocol and crypto foundation; issuer/settlement/dashboard pending. P2 items remain in §21.1; track them here when work begins.
+Backend: NestJS, health, protocol and crypto foundation; issuer registration and issuance code present; settlement/dashboard pending. P2 items remain in §21.1; track them here when work begins.
 
 ## Verification and blockers
 
