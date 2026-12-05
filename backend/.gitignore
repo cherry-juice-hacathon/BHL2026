@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.log
+
+# Local deployment files are intentionally not committed.
+Dockerfile*
+docker-compose*.yml
+docker-compose*.yaml
+*-stack*.yml
+*-stack*.yaml
+deploy*.ps1
+deploy*.sh
