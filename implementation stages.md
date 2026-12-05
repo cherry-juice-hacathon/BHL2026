@@ -27,7 +27,7 @@ The tracker describes code present in this revision, including the current PR. *
 
 | Stage | Status | Implemented | To implement |
 |---|---|---|---|
-| B0. NestJS | Partial | Health endpoint | CI, deployment configuration |
+| B0. NestJS | Partial | Health endpoint; multi-stage Dockerfile, non-root runtime and GHCR build/publish workflow (`ci/backend-docker`) | Verify container CI, registry publication and configured deployment |
 | B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Shared vector tests passed in CI; complete cross-platform interoperability |
 | B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Synthetic issuance passed in CI; physical fixtures, deployment, interoperability |
 | B3. Settlement | Partial | Historical graph verification, durable bounded chunk upload, atomic spend/conflict registration, descendant quarantine, redeem/refresh and signed results | HTTP/DAG/refresh and conflict tests passed; dispute response, physical attestation and historical configuration migration |
@@ -59,6 +59,8 @@ The tracker describes code present in this revision, including the current PR. *
 Backend: NestJS, health, protocol and crypto foundation; issuer registration, issuance and settlement code present; admin API and isolated backend MOCK test source added; web dashboard and verification pending. P2 items remain in §21.1; track them here when work begins.
 
 ## Verification and blockers
+
+- Container build and GHCR publication are pending CI verification in `ci/backend-docker`; no deployment performed. Backend currently lacks a committed npm lockfile, so dependency resolution is not fully reproducible.
 
 - Backend build and all 9 tests pass locally. Android build, JVM tests and 3 device instrumentation tests pass on Samsung SM-S911B / Android 16 after pinning Nearby 19.3.0 for the Kotlin 2.0.21 toolchain.
 - No model has completed full hardware qualification according to §6.2. Test authentication, single-use, concurrent signing, restart, keyblob rollback and offline provisioning on actual devices.
