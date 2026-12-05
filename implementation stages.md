@@ -11,16 +11,16 @@ The tracker describes code present in this revision, including the current PR. *
 | Stage | Status | Implemented | To implement | Reference |
 |---|---|---|---|---|
 | A0. Debug project | Partial | Kotlin Android project; hardware feature probe, sequential/concurrent signing diagnostics | Reproducible build, Gradle wrapper, confirmed device checks | `android/` |
-| A1. Crypto and attestation | Partial | Single-use StrongBox/TEE keys, wallet keys, CryptoObject, ECDSA, pinned attestation and model/revocation checks | Physical qualification, actual certificate-chain tests, trust integration, redeem/refresh signing | [PR #4](https://github.com/cherry-juice-hacathon/BHL2026/pull/4) |
+| A1. Crypto and attestation | Partial | Single-use StrongBox/TEE keys, wallet keys, CryptoObject, ECDSA, pinned attestation and model/revocation checks | Physical qualification, actual certificate-chain tests, redeem/refresh signing and trust integration tests | [PR #4](https://github.com/cherry-juice-hacathon/BHL2026/pull/4) |
 | A2. CBOR and protocol | Partial | Deterministic CBOR, uint64, strict schemas, IDs, typed payment/mint models, initial shared vectors | Complete vectors, Kotlin/TS interoperability, protocol agreement and test execution | [PR #5](https://github.com/cherry-juice-hacathon/BHL2026/pull/5) |
-| A3. ProofVerifier | Partial | Signed history, ownership, policy and graph checks; PREPARE/FINAL; current acceptance checks | Additional graph/conflict fixtures, authenticated trust, session integration and execution tests | [PR #6](https://github.com/cherry-juice-hacathon/BHL2026/pull/6) |
-| A4. Wallet and storage | Partial | SQLite UTXO and proof storage; mint import; balance and deterministic selection; immutable intents and per-input signature journal; reservations, prepared READY, inbox/outbox, local conflict/quarantine, recovery and ACK verification | Run tests; wallet registration and authenticated trust store; proof bundle construction; missing-prepared PAYMENT_REPLAY; complete conflict evidence export; encryption and storage optimization | `wallet/` / current PR |
-| A5. Nearby Connections | Partial | Foreground point-to-point discovery/advertising, explicit token confirmation, bounded bytes/stream transfer, runtime permission list and lifecycle close | Actual permission UI and two-device tests; session authentication implemented in A6 | transport/ |
-| A6. Payment engine | Partial | Versioned frames, HELLO/SESSION_AUTH, trust exchange, proof assembly, offer, PREPARE/READY, per-input CoinSigner, FINAL/ACK, RESUME/REPLAY orchestration | Build and physical E2E tests, interrupted partial-signature resume, error/status UX, backend wire agreement | payment/ |
-| A7. Issuer and settlement client | Partial | Pinned trust-package and signed policy verifier, monotonic SQLite trust store, wallet certificate verifier, proposed HTTPS CBOR API adapter | Backend agreement/endpoints, registration/mint workflows, settlement chunk protocol, redeem/refresh, tests | issuer/, wallet/TrustStore.kt |
-| A8. Wallet UI | Not started | Diagnostic UI only (A0) | Home, Pay, Receive, Settle, history, offline/error states | Z16 |
+| A3. ProofVerifier | Partial | Signed history, ownership, policy and graph checks; PREPARE/FINAL; current acceptance checks | Additional graph/conflict fixtures, authenticated trust/session integration tests and execution tests | [PR #6](https://github.com/cherry-juice-hacathon/BHL2026/pull/6) |
+| A4. Wallet and storage | Partial | SQLite UTXO and proof storage; mint import; balance and deterministic selection; immutable intents and per-input signature journal; reservations, prepared READY, inbox/outbox, local conflict/quarantine, recovery and ACK verification | Run tests; full conflict evidence export; encryption and storage optimization; integration validation | [PR #7](https://github.com/cherry-juice-hacathon/BHL2026/pull/7) |
+| A5. Nearby Connections | Partial | Foreground point-to-point discovery/advertising, explicit token confirmation, bounded bytes/stream transfer, runtime permission list and lifecycle close | Two-device tests and radio lifecycle checks; permission UI and authentication wired | [PR #8](https://github.com/cherry-juice-hacathon/BHL2026/pull/8) |
+| A6. Payment engine | Partial | Versioned frames, HELLO/SESSION_AUTH, trust exchange, proof assembly, offer, PREPARE/READY, per-input CoinSigner, FINAL/ACK, RESUME/REPLAY orchestration | Build and physical E2E tests, interrupted partial-signature resume, error/status UX refinement, backend wire agreement | [PR #10](https://github.com/cherry-juice-hacathon/BHL2026/pull/10) |
+| A7. Issuer and settlement client | Partial | Pinned trust package and policy verification, monotonic SQLite trust, wallet identity persistence, registration, exact mint-request retry, signed report and chunk upload client | Backend routes and signed settlement results, conflict upload, redeem/refresh, tests and qualified config | [PR #9](https://github.com/cherry-juice-hacathon/BHL2026/pull/9), current UI branch |
+| A8. Wallet UI | Partial | Functional launcher: setup, balance/offline status, pay/receive/retry, mint, history and report upload; permissions/token dialogs; diagnostics retained | Final UX/design-system, full settlement/redeem/refresh screens, lifecycle testing and E2E usability | ui/WalletActivity.kt |
 
-**Next Android stage:** A7/A8 — registration/mint workflows and foreground wallet UI. A4 integration and testing remain open; A6 will connect the wallet journal and actual signer to authenticated transport. Backend issuer API and signed trust store can proceed in parallel.
+**Next Android stage:** integration and verification. Build all stacked branches, agree the provisional issuer contract with backend, implement outstanding redeem/refresh and settlement-result workflows, run two-device payment and hardware qualification. No stage is marked Verified without evidence.
 
 ## Specification tasks (all project components)
 
@@ -30,18 +30,18 @@ The tracker describes code present in this revision, including the current PR. *
 | Z2 | P0 | Hardware qualification | Partial | Diagnostic app and experimental observations in §6.2 | Full per-model/profile qualification and physical tests |
 | Z3 | P0 | Single-use keys and attestation | Partial | A1 crypto and attestation code | Build, tests, real device acceptance |
 | Z4 | P0 | Deterministic CBOR | Partial | Android codec, schema, starter vectors | TypeScript codec, complete common vectors and interoperability |
-| Z5 | P0 | Wallets, issuance and offers | Partial | Models, verification, local mint import and offer persistence | Issuer registration/mint endpoints, wallet cert persistence, end-to-end issuance |
+| Z5 | P0 | Wallets, issuance and offers | Partial | Models, verification, mint/offer persistence, registration and mint client | Issuer endpoints and end-to-end issuance |
 | Z6 | P0 | DAG, limits and bindings | Partial | ProofVerifier, local acceptance and conflict persistence | Full fixture coverage, authenticated trust, end-to-end tests, exportable evidence |
 | Z7 | P0 | Multi-input payment and change without ACK | Partial | Models, selection, per-input durable signatures, atomic outbox/change path | End-to-end device tests and interrupted partial signing recovery |
 | Z8 | P0 | Nearby transport | Partial | Nearby adapter and bounded payload transport | Two-device testing and transport lifecycle fault tests |
 | Z9 | P0 | Durable state, retransmission, failures | Partial | SQLite journal, input states, reservations, inbox/outbox, restart recovery, short resume lookup | Fault-injection tests and signed recovery/export |
 | Z10 | P0 | User authentication | Partial | CoinSigner CryptoObject and durable SIGNING state | Physical auth/cancellation and interruption tests |
-| Z11 | P1 | Settlement/conflict detection | Partial | Local signed conflict records/quarantine | Server settlement and conflict evidence, upload/reporting |
+| Z11 | P1 | Settlement/conflict detection | Partial | Local conflict/quarantine, signed settlement report and chunk upload | Server settlement, full conflict evidence upload, signed result processing |
 | Z12 | P1 | Trust package/TRUST_SYNC | Partial | Wire schemas, pinned signature checks, monotonic SQLite persistence with shared write lock | TRUST_SYNC interoperability and tests |
 | Z13 | P1 | Redeem and refresh | Partial | Wire schemas and identifiers | Signing, durable request flow, ledger, retry and mint import |
 | Z14 | P1 | Issuer dashboard | Not started | — | Issuer audit view and conflict workflow |
 | Z15 | P1 | Separate MOCK network | Not started | — | Isolated test network with demonstrable conflicting spends; synthetic test keys do not count |
-| Z16 | P1 | Wallet interface | Not started | Diagnostic UI only | User-facing payment screens |
+| Z16 | P1 | Wallet interface | Partial | Functional setup, pay, receive, history, retry, mint, settlement upload and offline status | Final design, complete settlement UX, usability and device tests |
 
 Backend baseline: NestJS and `GET /health`; issuer, settlement server and dashboard not identified in this revision. P2 items remain in §21.1; track them here when work begins.
 

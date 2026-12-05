@@ -79,12 +79,15 @@ internal class AuthenticatedSession private constructor(
             s.verifyPeer(auth(if(payer)2uL else 1uL),other[0].bytesValue())
             if(current.snapshot.version>peerVersion) {
                 transport.send(Frames.encode(Message.TRUST,b(current.encoded)))
+                val ack=Frames.decode(withTimeout(60_000){transport.incoming().first()},current.maxTrustBytes)
+                require(ack.type==Message.TRUST_ACK && ack.fields[0].uintValue()==current.snapshot.version)
             } else if(current.snapshot.version<peerVersion) {
                 val raw=withTimeout(60_000){transport.incoming().first()}
                 val frame=Frames.decode(raw,current.maxTrustBytes+64)
                 require(frame.type==Message.TRUST)
                 runtime.trust.accept(frame.fields[0].bytesValue().copy())
                 require(runtime.trust.current().snapshot.version==peerVersion)
+                transport.send(Frames.encode(Message.TRUST_ACK,Cbor.UInt(peerVersion)))
             }
             // Both parties have finished the trust exchange before payment messages.
             return s

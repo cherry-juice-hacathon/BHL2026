@@ -8,7 +8,7 @@ import pl.cherryjuice.otc.wallet.*
 internal enum class Message(val wire:Int,val fields:Int,val control:Boolean=true) {
     HELLO(1,5), AUTH(2,1), TRUST(3,1,false), OFFER(4,2,false), PREPARE(5,2,false),
     READY(6,1), PAYMENT(7,1,false), ACK(8,3), RESUME(9,2), NEED_PACKAGE(10,2),
-    REPLAY(11,3,false), ERROR(12,1), START(13,0)
+    REPLAY(11,3,false), ERROR(12,1), START(13,0), TRUST_ACK(14,1)
 }
 internal data class Frame(val type:Message,val fields:List<Cbor>)
 internal object Frames {
