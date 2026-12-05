@@ -15,6 +15,12 @@ internal object IssuerDeployment {
     const val SPKI_SHA256 = "fa8d026b350f25f8397f24ab6cd7aa6e4ec98b41e5ce6069efc2c0b07f69cc6b"
     const val MIN_OS_PATCH = 202601
 
+    fun matches(config: SetupConfig): Boolean {
+        val pinned = setup(config.pseudonym, config.profile)
+        return config.url.trimEnd('/') == pinned.url &&
+            config.networkId == pinned.networkId && config.issuerSpki == pinned.issuerSpki
+    }
+
     fun setup(pseudonym: String, profile: HardwareProfile): SetupConfig {
         val network = Bytes.of(NETWORK_HEX.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
         val key = Base64.getDecoder().decode(SPKI_BASE64)
