@@ -280,6 +280,7 @@ class WalletActivity:Activity() {
         text("Portfel · "+(c?.pseudonym?:"Portfel"),16f,pale)
         status=text(message.ifBlank { "Gotowy do operacji" },18f,
             if(message.startsWith("Operacja niepotwierdzona"))Color.rgb(255,195,166) else pale)
+        status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
         if(snapshot.blocked) {
             val card=panel()
             text("Portfel odwołany",22f,Color.rgb(255,195,166),card,true)
@@ -293,7 +294,8 @@ class WalletActivity:Activity() {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(false) { session ->
                     outcome(engine.payWithDetails(this@WalletActivity,session){amount,name,change ->
-                        confirmPayment(amount,name,change)
+                        val current=withContext(Dispatchers.IO){wallet.wallet.balance()}
+                        confirmPayment(amount,name,change,if(current>=amount)current-amount else null)
                     })
                 }
             }
@@ -400,6 +402,13 @@ class WalletActivity:Activity() {
                 lateinit var incoming:Button
                 lateinit var outgoing:Button
                 fun refreshHistory() {
+                    if(work?.isActive==true && results.childCount>0)return
+                    // Remove stale row controls from the activity-wide busy-state registry.
+                    fun detachControls(view:View) {
+                        if(view is Button)buttons.remove(view)
+                        if(view is android.view.ViewGroup)for(i in 0 until view.childCount)detachControls(view.getChildAt(i))
+                    }
+                    detachControls(results)
                     results.removeAllViews()
                     val matches=snapshot.history.filter { rec ->
                         (direction==0||direction==1&&rec.incoming||direction==2&&!rec.incoming) &&
@@ -411,7 +420,9 @@ class WalletActivity:Activity() {
                         val card=panel(results)
                         val directionLabel=if(rec.incoming)"Wpływ" else "Wydatek"
                         text(directionLabel+" · Płatność offline",18f,pale,card,true)
-                        text((if(rec.incoming)"+" else "−")+format(rec.amount)+" OTC-TEST",24f,target=card,bold=true)
+                        val signedOrReceived=rec.incoming||rec.state in setOf("DELIVERED","SIGNED_PENDING")
+                        text((if(rec.incoming)"+" else if(signedOrReceived)"−" else "")+format(rec.amount)+" OTC-TEST",24f,target=card,bold=true)
+                        if(!signedOrReceived)text("Kwota zlecenia, nie potwierdzony wydatek.",14f,pale,card)
                         text(historyState(rec.state),18f,pale,card)
                         text("Transfer "+rec.txId.hex().take(12)+" · Portfel "+rec.peer.take(12),14f,pale,card)
                         text(rec.recordedAt?.let{DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(it))}
@@ -624,7 +635,7 @@ class WalletActivity:Activity() {
             Step.WELCOME -> {
                 space(28)
                 val hero=panel();space(18,hero)
-                text("↔",76f,Color.WHITE,hero,true,true)
+                text("↔",76f,Color.WHITE,hero,true,true).importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 text("Płać. Nawet bez Internetu.",36f,Color.WHITE,hero,true,true)
                 text("Przesyłaj środki między telefonami i odbieraj je bez połączenia z siecią.",18f,pale,hero,center=true)
                 space(18,hero);space(16)
@@ -841,7 +852,7 @@ class WalletActivity:Activity() {
             c.invokeOnCancellation{runOnUiThread{sheet.dialog.dismiss()}}
         }
     }
-    private suspend fun confirmPayment(amount:ULong,name:String,change:ULong):Boolean=withContext(Dispatchers.Main) {
+    private suspend fun confirmPayment(amount:ULong,name:String,change:ULong,remaining:ULong?):Boolean=withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { c ->
             val sheet=paymentSheet()
             fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
@@ -852,6 +863,7 @@ class WalletActivity:Activity() {
             text("Odbiorca: "+name,20f,Color.WHITE,card,true)
             text("Kod połączenia: "+(connectionToken?:"—"),18f,pale,card)
             text("Reszta z wybranych monet: "+format(change)+" OTC-TEST",18f,pale,card)
+            text("Przewidywane saldo po płatności: "+(remaining?.let{format(it)+" OTC-TEST"}?:"nieznane"),18f,pale,card)
             text("Sprawdź odbiorcę, kwotę i wcześniej porównany kod. Płatność jest nieodwracalna. System poprosi o autoryzację podpisu.",18f,pale,sheet.body)
             text("Anulowanie teraz nie tworzy podpisu płatności.",18f,Color.rgb(255,202,127),sheet.body,true)
             button("Potwierdź i zapłać",target=sheet.footer){finish(true)}
@@ -882,21 +894,33 @@ class WalletActivity:Activity() {
                 confirm.isEnabled=amount!=null&&amount<=limit
                 error.text=when { amount==null->"Podaj dodatnią kwotę.";amount>limit->"Kwota przekracza limit.";else->"" }
             }
+            fun append(key:String) {
+                when(key) {
+                    "⌫"->raw=raw.dropLast(1).ifEmpty{"0"}
+                    ",","."->if(!raw.contains(','))raw+=","
+                    else->{
+                        val decimal=raw.substringAfter(',',"")
+                        if(key.length==1&&key[0] in '0'..'9'&&
+                            ((!raw.contains(',')&&raw.length<16)||(raw.contains(',')&&decimal.length<2)))
+                            raw=if(raw=="0")key else raw+key
+                    }
+                }
+                update()
+            }
             listOf(listOf("1","2","3"),listOf("4","5","6"),listOf("7","8","9"),listOf(",","0","⌫")).forEach { keys ->
                 val row=row(sheet.body)
                 keys.forEach { key->
-                    button(key,true,row,1f) {
-                        when(key) {
-                            "⌫"->raw=raw.dropLast(1).ifEmpty{"0"}
-                            ","->if(!raw.contains(','))raw+=","
-                            else->{
-                                val decimal=raw.substringAfter(',',"")
-                                if((!raw.contains(',')&&raw.length<16)||(raw.contains(',')&&decimal.length<2))
-                                    raw=if(raw=="0")key else raw+key
-                            }
-                        }
-                        update()
-                    }.apply { if(key=="⌫")contentDescription="Usuń ostatni znak" else if(key==",")contentDescription="Separator dziesiętny" }
+                    button(key,true,row,1f){append(key)}.apply {
+                        if(key=="⌫")contentDescription="Usuń ostatni znak" else if(key==",")contentDescription="Separator dziesiętny"
+                    }
+                }
+            }
+            sheet.dialog.setOnKeyListener { _,key,event ->
+                if(event.action!=android.view.KeyEvent.ACTION_DOWN)false
+                else if(key==android.view.KeyEvent.KEYCODE_DEL){append("⌫");true}
+                else {
+                    val char=event.unicodeChar.toChar()
+                    if(char in '0'..'9'||char==','||char=='.'){append(char.toString());true}else false
                 }
             }
             update()
