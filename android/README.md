@@ -46,3 +46,14 @@ gradle :app:testDebugUnitTest :app:assembleDebug
 JVM tests use synthetic roots and certificates for parser and policy tests, and generated software keys only for signature verification. They are not proof of hardware enforcement.
 
 Before accepting a real device profile, test §6.1 on physical hardware with a separately verified pinned root and explicit experimental allowlist: at least 50 offline key generations, system PIN/biometric and cancellation, two distinct signing attempts, concurrent attempts, reboot after spend, authorized app-state/keyblob restore, and record results per model/profile. Never run diagnostic signing with a real coin key. No real funds; do not label a profile qualified until these tests pass.
+
+
+## Protocol core (§4–5)
+
+`protocol/` adds a narrow RFC 8949 deterministic CBOR codec (no custom wire format or added codec dependency), full uint64, strict parser budgets, unsigned integer and bytes32 map keys, canonical re-encoding, structural schemas for §5, typed payment/mint models and §4.2 domain helpers. Existing SpendMessage now delegates to the shared codec.
+
+Use ProtocolSchema.decode(type, bytes, limits, cborLimits) at input boundaries; decoding generic CBOR alone does not enforce record shape. Use decodeTrust for trust packages (64 KiB default). For proof bundles, pass conservative structural ceilings covering historical signed policies; check each node's actual limits against its authenticated historical policy in the future ProofVerifier, not the current policy alone. Default limits reflect the initial MVP. For settlement upload pass explicit server limits; this module does not implement chunking.
+
+No proof authenticity, certificate or signature checks, amount conservation across inputs, policy verification, DAG traversal, or transport is performed here. The next layer must derive IDs and compare dictionary keys, resolve references, enforce authenticated policy/ownership and verify signatures. The profile-number mapping currently uses 1=TEE and 2=StrongBox, aligned with Android attestation SecurityLevel; agree wire mapping with backend. WalletCert issuer signature domain/body, key-challenge role wire representation and profile numbering need explicit cross-platform agreement where the spec does not define them. Do not send funds using this module alone.
+
+Shared starter vectors are in repository-root tests/protocol-vectors.json. Kotlin tests cover primitives, schema failures, overflow, transaction/witness structure and reference hashes. Full per-structure vectors, shared fixture consumption on both platforms and Kotlin/TypeScript signature interoperability remain part of Z4 acceptance. Backend must use exact uint64 (BigInt), not JS Number for values above 2^53-1.

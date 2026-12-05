@@ -31,8 +31,15 @@ object ProtocolIds {
     fun redeemMessage(redeemId: Bytes,coinId: Bytes)=domain("OTC/REDEEM/v1",id(redeemId),id(coinId))
     fun refreshMessage(refreshId: Bytes,coinId: Bytes)=domain("OTC/REFRESH/v1",id(refreshId),id(coinId))
     fun ackMessage(sessionId: Bytes,txId: Bytes,coinId: Bytes)=domain("OTC/ACK/v1",id(sessionId),id(txId),id(coinId))
-    fun sessionAuthMessage(network: Bytes,session: Bytes,a: Bytes,b: Bytes,role: ULong)=
-        domain("OTC/SESSION-AUTH/v1",id(network),id(session),id(a),id(b),Cbor.UInt(role))
+    fun sessionId(nonceA: Bytes,nonceB: Bytes,token: String,endpointA: String,endpointB: String): Bytes {
+        val context=record(id(nonceA),id(nonceB),Cbor.Text(token),Cbor.Text(endpointA),Cbor.Text(endpointB))
+        ProtocolSchema.validate(Type.SESSION_CONTEXT,context)
+        return hash(domain("OTC/SESSION/v1",id(nonceA),id(nonceB),Cbor.Text(token),Cbor.Text(endpointA),Cbor.Text(endpointB)))
+    }
+    fun sessionAuthMessage(network: Bytes,session: Bytes,a: Bytes,b: Bytes,role: ULong): ByteArray {
+        require(role==1uL || role==2uL)
+        return domain("OTC/SESSION-AUTH/v1",id(network),id(session),id(a),id(b),Cbor.UInt(role))
+    }
     fun readyMessage(body: Cbor)=domain("OTC/READY/v1",ProtocolSchema.validate(Type.READY_BODY,body))
     fun resumeMessage(network: Bytes,session: Bytes,original: Bytes,tx: Bytes,coin: Bytes,a: Bytes,b: Bytes)=
         domain("OTC/RESUME/v1",id(network),id(session),id(original),id(tx),id(coin),id(a),id(b))

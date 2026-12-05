@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "description": "Initial shared RFC 8949 OTC vectors; all hex strings encode bytes, not text fields. IDs use SHA-256 over domain arrays.",
+  "positive": [
+    {
+      "name": "uint64_max",
+      "cbor_hex": "1bffffffffffffffff",
+      "uint_decimal": "18446744073709551615"
+    },
+    {
+      "name": "record_key_order",
+      "cbor_hex": "a200010102"
+    },
+    {
+      "name": "coin_id_index_zero",
+      "origin_id_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "output_index": 0,
+      "domain_cbor_hex": "836a4f54432f4f55542f76315820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f00",
+      "sha256_hex": "b7ec1d46cb3b68279257b6f2586a59b33b974f8d9e7edf41d0b7c1997d4b6889"
+    },
+    {
+      "name": "policy_hash",
+      "body_cbor_hex": "aa000101194e2002080319c350041a000400000518800608071a00093a80081a00010000091a00015180",
+      "sha256_hex": "285757453cdcd16db7c532564ad1d7c5aa74ebd925a04310252824cdd26e66a4"
+    },
+    {
+      "name": "spend_message",
+      "tx_id_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "coin_id_hex": "0101010101010101010101010101010101010101010101010101010101010101",
+      "cbor_hex": "836c4f54432f5350454e442f76315820000000000000000000000000000000000000000000000000000000000000000058200101010101010101010101010101010101010101010101010101010101010101"
+    }
+  ],
+  "negative": [
+    {
+      "name": "nonminimal_uint",
+      "cbor_hex": "1800"
+    },
+    {
+      "name": "duplicate_key",
+      "cbor_hex": "a200010002"
+    },
+    {
+      "name": "unordered_keys",
+      "cbor_hex": "a201010002"
+    },
+    {
+      "name": "indefinite_array",
+      "cbor_hex": "9f01ff"
+    },
+    {
+      "name": "float",
+      "cbor_hex": "f90000"
+    },
+    {
+      "name": "tag",
+      "cbor_hex": "c000"
+    },
+    {
+      "name": "invalid_utf8",
+      "cbor_hex": "61ff"
+    },
+    {
+      "name": "trailing_data",
+      "cbor_hex": "0000"
+    },
+    {
+      "name": "negative_integer",
+      "cbor_hex": "20"
+    },
+    {
+      "name": "boolean",
+      "cbor_hex": "f4"
+    },
+    {
+      "name": "oversized_length",
+      "cbor_hex": "5affffffff"
+    }
+  ]
+}

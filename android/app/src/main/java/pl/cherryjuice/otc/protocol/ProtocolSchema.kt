@@ -20,6 +20,10 @@ object ProtocolSchema {
                cborLimits: CborLimits = CborLimits()): ByteArray =
         CborCodec.encode(validate(type, value, limits), cborLimits)
 
+    fun decodeTrust(encoded: ByteArray, limits: Limits = Limits(),
+                    maxTrustBytes: Int = 64 * 1024): Cbor.Dict =
+        decode(Type.TRUST_PACKAGE,encoded,limits,CborLimits(maxBytes=maxTrustBytes))
+
     private fun fields(v: Cbor, size: Int): List<Cbor> {
         val map = (v as? Cbor.Dict)?.values ?: error("Expected record")
         require(map.keys == (0 until size).map(::uint).toSet()) { "Unknown or missing fields" }
@@ -68,6 +72,7 @@ object ProtocolSchema {
                 val f=fields(value,9); version(f); require(text(f[2])=="OTC-TEST"); id(f[3]); id(f[4])
                 number(f[5],setOf(1uL,2uL)); val old=id(f[6]); require((unsigned(f[5])==1uL)==(old==Bytes.of(ByteArray(32))))
                 id(f[7]); arr(Type.OUTPUT,f[8],1,if(unsigned(f[5])==2uL) 1 else 4096)
+                checkedSum(array(f[8]).map { unsigned(fields(it,4)[0],true) })
             }
             Type.MINT -> signed(Type.MINT_BODY)
             Type.WALLET_CERT -> { val f=fields(value,6); version(f); spki(f[2]); number(f[3],setOf(1uL,2uL)); text(f[4]); signature(f[5]) }
