@@ -3,12 +3,18 @@ package pl.cherryjuice.otc.issuer
 import android.content.Context
 import android.util.Base64
 import pl.cherryjuice.otc.attestation.HardwareProfile
+import pl.cherryjuice.otc.attestation.AttestationVerifier
+import pl.cherryjuice.otc.attestation.UsageLimitException
+import pl.cherryjuice.otc.attestation.UsageLimitEvidence
+import pl.cherryjuice.otc.crypto.KeystoreManager
+import java.security.KeyStore
 import pl.cherryjuice.otc.crypto.WalletKeyStore
 import pl.cherryjuice.otc.proof.*
 import pl.cherryjuice.otc.protocol.*
 import pl.cherryjuice.otc.wallet.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 
 /** One explicit demo wallet. Configuration is not inferred from a peer or HTTP response. */
 data class SetupConfig(val url:String,val networkId:Bytes,val issuerSpki:Bytes,val pseudonym:String,
@@ -53,7 +59,7 @@ class LocalSetup(context:Context) {
         } catch(e:Exception) { runtime.close();throw e }
     }
     /** Provisional endpoint contract: exact fields are documented in android/issuer-contract.md. */
-    suspend fun register():WalletRuntime=withContext(Dispatchers.IO) {
+    suspend fun register(checkLocal: suspend (HardwareProfile)->Boolean):WalletRuntime=withContext(Dispatchers.IO) {
         open()?.let { return@withContext it }
         val c=requireNotNull(config());val client=IssuerHttpClient(c.url)
         val alias=prefs.getString("alias",null)?:keys.generate().alias.also {
@@ -69,8 +75,42 @@ class LocalSetup(context:Context) {
         val cert=registered[0].dict(); val trust=registered[1].bytesValue().copy()
         require(WalletCertificates.verify(cert,c.networkId,c.issuerSpki)==ProtocolIds.walletId(spki))
         require(cert[2].bytesValue()==spki && cert[4].textValue()==c.pseudonym)
-        TrustVerifier(c.issuerConfig()).verify(trust)
-        check(prefs.edit().putString("cert",enc(encode(cert))).putString("initial_trust",enc(trust)).commit())
+        val verified=TrustVerifier(c.issuerConfig()).verify(trust)
+        // The local check is provisional. Final selection must pass the actual issuer policy,
+        // pinned roots, model permission, verified boot, patch floor and current revocations.
+        require(prefs.getString("cert",null)==null && prefs.getString("initial_trust",null)==null) {
+            "Incomplete stored wallet certificate; refusing to change its profile"
+        }
+        val manager=KeystoreManager(app,AttestationVerifier(verified.snapshot.attestationPolicy))
+        val failures=linkedMapOf<HardwareProfile,String>()
+        var missingLimit=false
+        var selected:HardwareProfile?=null
+        for(profile in listOf(HardwareProfile.STRONGBOX,HardwareProfile.TEE)) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            try {
+                val disposable=manager.generateCoinKey(ProtocolIds.nonce().copy(),profile)
+                // Never published, funded or signed with.
+                KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(disposable.alias) }
+                if(!checkLocal(profile)) {
+                    failures[profile]="LOCAL_TEST_FAILED"
+                    continue
+                }
+                selected=profile
+                break
+            } catch(e:Exception) {
+                if(e is java.util.concurrent.CancellationException)throw e
+                if(e is UsageLimitException && e.evidence==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
+                    missingLimit=true
+                failures[profile]=if(e is UsageLimitException)e.evidence.name else e.javaClass.simpleName
+            }
+        }
+        check(prefs.edit().putString("issuer_profile_check",failures.entries.joinToString(";"){it.key.name+":"+it.value}).commit())
+        if(selected==null)error(if(missingLimit)"Brak wymaganego pola w atestacji emitenta"
+            else "Telefon niezgodny z zasadami bezpieczeństwa emitenta")
+        // The profile can change only before initial wallet activation. Existing wallets are never
+        // switched to a weaker profile or have their coins/aliases regenerated.
+        check(prefs.edit().putString("profile",selected.name).putString("cert",enc(encode(cert)))
+            .putString("initial_trust",enc(trust)).commit())
         requireNotNull(open())
     }
 

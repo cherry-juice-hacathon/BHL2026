@@ -40,7 +40,12 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
     }
 
     suspend fun pay(activity:Activity,transport:TransportSession,
-                    confirm:suspend (ULong,String)->Boolean):PaymentOutcome=withContext(Dispatchers.IO) {
+                    confirm:suspend (ULong,String)->Boolean):PaymentOutcome=
+        payWithDetails(activity,transport) { amount,name,_ -> confirm(amount,name) }
+
+    /** Display the exact change from the already selected inputs, without recomputing wallet state. */
+    suspend fun payWithDetails(activity:Activity,transport:TransportSession,
+                    confirm:suspend (ULong,String,ULong)->Boolean):PaymentOutcome=withContext(Dispatchers.IO) {
         val s=AuthenticatedSession.open(transport,runtime,true,profile.securityLevel,::sign)
         ensureActiveWallets(s)
         s.send(Message.START)
@@ -68,14 +73,14 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         runtime.verifier.prepare(bundle,bodyBytes,expected,runtime.trust.current().snapshot)
         val bound=Frames.finalBound(bundle,body,expected)
         require(bound<=s.policy.maxBundleBytes)
-        if(!confirm(amount,s.peerName)) return@withContext PaymentOutcome.Cancelled
+        if(!confirm(amount,s.peerName,selection.change)) return@withContext PaymentOutcome.Cancelled
         s.send(Message.PREPARE,bytes(bundle),bytes(bodyBytes))
         val ready=s.expect(Message.READY).single().bytesValue().copy()
         val txid=wallet.prepareOutgoing(bundle,bodyBytes,ready,expected,change?.alias,bound)
         for(input in body.inputs) {
             val ticket=wallet.beginSigning(txid,input)
             try {
-                val label=formatAmount(amount)+" OTC-TEST · "+s.peerName
+                val label=formatAmount(amount)+" OTC · "+s.peerName
                 when(val result=signInput(activity,ticket,label)) {
                     is CoinSignResult.Signed -> withContext(NonCancellable){wallet.saveSignature(ticket,result.signature)}
                     is CoinSignResult.Uncertain -> { wallet.signingFailed(ticket);return@withContext PaymentOutcome.Pending(txid) }
@@ -104,7 +109,7 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         for(input in current.remaining) {
             val ticket=wallet.beginSigning(current.txId,input)
             try {
-                when(val result=signInput(activity,ticket,formatAmount(current.amount)+" OTC-TEST · "+current.peerName)) {
+                when(val result=signInput(activity,ticket,formatAmount(current.amount)+" OTC · "+current.peerName)) {
                     is CoinSignResult.Signed->withContext(NonCancellable){wallet.saveSignature(ticket,result.signature)}
                     is CoinSignResult.Uncertain->{wallet.signingFailed(ticket);return@withContext PaymentOutcome.Pending(current.txId)}
                     CoinSignResult.Lost->{wallet.signingFailed(ticket,true);wallet.abandonLost(current.txId);return@withContext PaymentOutcome.Pending(current.txId)}
@@ -152,6 +157,14 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         PaymentOutcome.Received(rec.coinId)
     }
 
+    /** Explicit retry of a known incoming transfer; never accepts a different START or RESUME. */
+    suspend fun receiveResume(transport:TransportSession,expectedTxId:Bytes):PaymentOutcome=withContext(Dispatchers.IO) {
+        val s=AuthenticatedSession.open(transport,runtime,false,profile.securityLevel,::sign)
+        val (initial,_)=s.receive()
+        require(initial.type==Message.RESUME) { "Oczekiwano wznowienia wybranej płatności" }
+        resumeIncoming(s,initial.fields,expectedTxId)
+    }
+
     suspend fun retry(transport:TransportSession,pending:PendingDelivery):PaymentOutcome=withContext(Dispatchers.IO) {
         val s=AuthenticatedSession.open(transport,runtime,true,profile.securityLevel,::sign)
         require(s.peerId==pending.peer)
@@ -170,11 +183,12 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         acceptAck(s,pending,ack)
         PaymentOutcome.Delivered(pending.txId)
     }
-    private suspend fun resumeIncoming(s:AuthenticatedSession,fields:List<Cbor>):PaymentOutcome {
+    private suspend fun resumeIncoming(s:AuthenticatedSession,fields:List<Cbor>,expectedTxId:Bytes?=null):PaymentOutcome {
         val rb=ProtocolSchema.validate(ProtocolSchema.Type.RESUME_BODY,fields[0])
         require(rb[1].bytesValue()==runtime.config.networkId && rb[2].bytesValue()==s.id &&
             rb[6].bytesValue()==s.peerId && rb[7].bytesValue()==runtime.identity.walletId)
         val original=rb[3].bytesValue();val txid=rb[4].bytesValue();val coin=rb[5].bytesValue()
+        require(expectedTxId==null || txid==expectedTxId) { "Inna płatność niż wybrana do wznowienia" }
         require(coin==ProtocolIds.coinId(txid,0uL))
         s.verifyPeer(ProtocolIds.resumeMessage(runtime.config.networkId,s.id,original,txid,coin,s.peerId,
             runtime.identity.walletId),fields[1].bytesValue())

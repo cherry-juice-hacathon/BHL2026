@@ -1,6 +1,24 @@
 package pl.cherryjuice.otc.ui
 
 import android.app.Activity
+import android.app.Dialog
+import android.graphics.drawable.ColorDrawable
+import android.net.Network
+import android.view.Window
+import java.text.DateFormat
+import java.util.Date
+import pl.cherryjuice.otc.proof.*
+import android.app.KeyguardManager
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
+import android.content.res.ColorStateList
+import android.provider.Settings
+import android.text.TextWatcher
+import android.text.Editable
+import android.view.Gravity
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,16 +32,16 @@ import android.view.View
 import android.widget.*
 import kotlinx.coroutines.*
 import pl.cherryjuice.otc.attestation.HardwareProfile
-import pl.cherryjuice.otc.debug.MainActivity
+import pl.cherryjuice.otc.attestation.UsageLimitEvidence
 import pl.cherryjuice.otc.issuer.*
 import pl.cherryjuice.otc.payment.*
-import pl.cherryjuice.otc.protocol.Bytes
+import pl.cherryjuice.otc.protocol.*
 import pl.cherryjuice.otc.transport.*
 import pl.cherryjuice.otc.wallet.*
 import kotlin.coroutines.resume
 
 /**
- * Functional Polish demo shell, separate from the hardware diagnostics screen.
+ * Functional Polish wallet UI.
  * No fake balance, mint, ACK or settlement success states.
  */
 class WalletActivity:Activity() {
@@ -36,48 +54,184 @@ class WalletActivity:Activity() {
     private lateinit var root:LinearLayout
     private lateinit var status:TextView
     private val buttons=mutableListOf<Button>()
-    private val muted=Color.rgb(168,180,196)
-    private val bg=Color.rgb(15,22,32)
-    private val accent=Color.rgb(71,216,163)
+    // Visual tokens from ui-design/00-design-system and 01-portfel.
+    private val navy=Color.rgb(20,35,75)
+    private val blue=Color.rgb(53,78,219)
+    private val ink=Color.rgb(18,27,50)
+    private val lightBg=Color.rgb(241,244,250)
+    private val pale=Color.rgb(211,223,255)
+    private val green=Color.rgb(8,125,97)
+    private val amber=Color.rgb(163,91,16)
+    private val darkCard=Color.rgb(34,49,89)
+    private var light=false
+    private val uiTextColor get()=if(light)ink else Color.WHITE
+    private val muted get()=if(light)Color.rgb(71,85,105) else pale
+    private enum class Step { WELCOME, HARDWARE, PROFILE, SECURITY, ISSUER }
+    private enum class Page { HOME, PAYMENTS, HISTORY, FUNDS, SETTLEMENT, SETTINGS }
+    private var page=Page.HOME
+    private var connectionToken:String?=null
+    private var observedOnline:Boolean?=null
+    private var networkCallback:ConnectivityManager.NetworkCallback?=null
+    private lateinit var shell:LinearLayout
+    private var step=Step.WELCOME
+    private var profileChoice:HardwareProfile?=null
+    private var hardwareCheck:Job?=null
+    private var securityAccepted=false
+    private var justRegistered=false
+    private var returningFromSecurity=false
+    private var draftName=""
+    private var draftUrl=""
+    private var draftNetwork=""
+    private var draftIssuer=""
+    private var draftPatch="202601"
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         setup=LocalSetup(this)
+        savedInstanceState?.let { state ->
+            step=Step.entries.firstOrNull{it.name==state.getString("step")}?:Step.WELCOME
+            page=Page.entries.firstOrNull{it.name==state.getString("page")}?:Page.HOME
+            securityAccepted=state.getBoolean("security")
+            draftName=state.getString("name","")
+            draftUrl=state.getString("url","")
+            draftNetwork=state.getString("network","")
+            draftIssuer=state.getString("issuer","")
+            draftPatch=state.getString("patch","202601")
+        }
+        window.setDecorFitsSystemWindows(false)
         screen()
-        text("OneTimeCash",28f)
-        text("Portfel demonstracyjny OTC-TEST",14f,muted)
+        text("UnplugPay",28f,bold=true)
+        text("Twój portfel",14f,muted)
         status=text("Otwieranie portfela…",16f)
         work=scope.launch {
             try {
                 runtime=withContext(Dispatchers.IO){setup.open()}
                 render()
-            } catch(e:Exception) {
+            } catch(e:CancellationException){throw e} catch(e:Exception) {
                 status.text="Nie można otworzyć portfela: "+safeError(e)
-                button("Diagnostyka sprzętu"){diagnostics()}
+                button("Spróbuj ponownie"){recreate()}
             }
         }
     }
 
-    private fun screen() {
-        buttons.clear()
+    override fun onSaveInstanceState(outState:Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("step",step.name);outState.putString("page",page.name)
+        outState.putBoolean("security",securityAccepted)
+        outState.putString("name",draftName);outState.putString("url",draftUrl)
+        outState.putString("network",draftNetwork);outState.putString("issuer",draftIssuer)
+        outState.putString("patch",draftPatch)
+    }
+    private fun dp(value:Int)=(value*resources.displayMetrics.density+0.5f).toInt()
+    private fun rounded(color:Int,radius:Int=24,stroke:Int?=null)=GradientDrawable().apply {
+        setColor(color);cornerRadius=dp(radius).toFloat()
+        if(stroke!=null)setStroke(dp(1),stroke)
+    }
+    private fun screen(lightMode:Boolean=false) {
+        light=lightMode;buttons.clear()
         root=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            val p=(24*resources.displayMetrics.density).toInt()
-            setPadding(p,p,p,p);setBackgroundColor(bg)
+            setPadding(dp(24),dp(16),dp(24),dp(24))
         }
-        setContentView(ScrollView(this).apply { isFillViewport=true;addView(root) })
+        shell=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            background=if(light)rounded(lightBg,0) else GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(17,27,64),navy,Color.rgb(38,59,133)))
+        }
+        val scroll=ScrollView(this).apply {isFillViewport=true;addView(root)}
+        shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        setContentView(shell)
+        val mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(if(light)mask else 0,mask)
+        shell.setOnApplyWindowInsetsListener { view,insets ->
+            val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val ime=insets.getInsets(WindowInsets.Type.ime())
+            view.setPadding(bars.left,bars.top,bars.right,maxOf(bars.bottom,ime.bottom))
+            insets
+        }
+        shell.requestApplyInsets()
     }
-    private fun text(value:String,size:Float=16f,color:Int=Color.WHITE):TextView=TextView(this).apply {
-        text=value;textSize=size;setTextColor(color);setPadding(0,8,0,8);root.addView(this)
+    private fun text(value:String,size:Float=18f,color:Int=uiTextColor,target:LinearLayout=root,
+                     bold:Boolean=false,center:Boolean=false):TextView=TextView(this).apply {
+        text=value;textSize=size;setTextColor(color)
+        typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
+        setPadding(0,dp(5),0,dp(5));if(center)gravity=Gravity.CENTER
+        target.addView(this,LinearLayout.LayoutParams(-1,-2))
     }
-    private fun input(hintValue:String,kind:Int=InputType.TYPE_CLASS_TEXT):EditText=EditText(this).apply {
-        hint=hintValue;inputType=kind;setTextColor(Color.WHITE);setHintTextColor(muted)
-        setSingleLine(true);root.addView(this)
+    private fun space(height:Int,target:LinearLayout=root) {
+        target.addView(View(this),LinearLayout.LayoutParams(1,dp(height)))
     }
-    private fun button(label:String,action:()->Unit):Button=Button(this).apply {
-        text=label;isAllCaps=false;setOnClickListener{action()};root.addView(this);buttons.add(this)
+    private fun panel(target:LinearLayout=root):LinearLayout=LinearLayout(this).apply {
+        orientation=LinearLayout.VERTICAL
+        background=rounded(if(light)Color.WHITE else darkCard,28,
+            if(light)Color.rgb(220,227,240) else Color.rgb(64,82,130))
+        setPadding(dp(16),dp(12),dp(16),dp(12))
+        target.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12);bottomMargin=dp(4)})
     }
-    private fun diagnostics() { startActivity(Intent(this,MainActivity::class.java)) }
+    private fun row(target:LinearLayout=root):LinearLayout=LinearLayout(this).apply {
+        orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL
+        target.addView(this,LinearLayout.LayoutParams(-1,-2))
+    }
+    private fun input(label:String,value:String,kind:Int=InputType.TYPE_CLASS_TEXT,changed:(String)->Unit):EditText {
+        text(label,16f,muted,bold=true)
+        return EditText(this).apply {
+            hint=label;inputType=kind;setTextColor(uiTextColor);setHintTextColor(muted);setSingleLine(true)
+            textSize=18f;background=rounded(if(light)Color.WHITE else darkCard,20,
+                if(light)Color.rgb(203,213,225) else Color.rgb(92,112,164))
+            setPadding(dp(16),dp(12),dp(16),dp(12));minimumHeight=dp(56)
+            setText(value)
+            addTextChangedListener(object:TextWatcher {
+                override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int) {}
+                override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int) { changed(s?.toString().orEmpty()) }
+                override fun afterTextChanged(s:Editable?) {}
+            })
+            root.addView(this,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(10)})
+        }
+    }
+    private fun button(label:String,secondary:Boolean=false,target:LinearLayout=root,weight:Float=0f,
+                       action:()->Unit):Button=Button(this).apply {
+        text=label;isAllCaps=false;textSize=18f;minimumHeight=dp(56);minHeight=dp(56)
+        typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+        backgroundTintList=null;stateListAnimator=null
+        val whiteAction=secondary&&(light||weight>0f&&label=="Odbierz")
+        val enabledBg=if(whiteAction)Color.WHITE else if(secondary)darkCard else blue
+        val enabledFg=if(whiteAction)ink else Color.WHITE
+        background=StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled),rounded(if(light)Color.rgb(226,232,240) else Color.rgb(44,57,91),22))
+            addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(38,59,160),22))
+            addState(intArrayOf(),rounded(enabledBg,22,if(secondary&&!whiteAction)Color.rgb(96,116,170) else null))
+        }
+        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
+            intArrayOf(if(light)Color.rgb(71,85,105) else pale,Color.WHITE,enabledFg)))
+        setPadding(dp(12),dp(10),dp(12),dp(10));setOnClickListener{action()}
+        target.addView(this,LinearLayout.LayoutParams(if(weight>0f)0 else -1,-2,weight).apply {
+            topMargin=dp(8);bottomMargin=dp(4);if(weight>0f){leftMargin=dp(3);rightMargin=dp(3)}
+        })
+        buttons.add(this)
+    }
+    private fun heading(title:String,subtitle:String) {
+        text(title,30f,bold=true);text(subtitle,18f,muted)
+    }
+    private fun navigate(destination:Page) {
+        if(work?.isActive==true)return
+        page=destination
+        launchAction("Odczyt portfela…"){""}
+    }
+    private fun navigation() {
+        val nav=LinearLayout(this).apply {
+            orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER
+            setPadding(dp(4),0,dp(4),dp(4))
+            background=rounded(darkCard,32,Color.rgb(64,82,130))
+        }
+        shell.addView(nav,LinearLayout.LayoutParams(-1,-2).apply {
+            leftMargin=dp(16);rightMargin=dp(16);bottomMargin=dp(8)
+        })
+        listOf(Page.HOME to "Portfel",Page.HISTORY to "Historia",Page.PAYMENTS to "Płatności").forEach { (dest,label) ->
+            button(label,page!=dest,nav,1f){navigate(dest)}.apply {
+                textSize=16f;contentDescription=label+if(page==dest)", wybrano" else ""
+            }
+        }
+    }
     private fun safeError(e:Throwable):String=e.message?.take(160)?.replace(Regex("[\\r\\n]")," ")?:e.javaClass.simpleName
 
     private suspend fun render(message:String="") {
@@ -87,125 +241,336 @@ class WalletActivity:Activity() {
         val snapshot=withContext(Dispatchers.IO) {
             val trust=wallet.trust.current()
             val now=(System.currentTimeMillis()/1000).coerceAtLeast(0).toULong()
-            Snapshot(wallet.wallet.balance(),wallet.wallet.listCoins(),wallet.wallet.pendingDeliveries(),
-                trust.snapshot.version,trust.stale(now),wallet.wallet.resumableTransfers(),wallet.wallet.onlineIntents())
+            val pending=wallet.wallet.pendingDeliveries()
+            val pendingAmount=runCatching {
+                ProtocolSchema.checkedSum(pending.map {
+                    tx(it.transaction.copy()).body.outputs.first().amount
+                })
+            }.getOrNull()
+            Snapshot(wallet.wallet.balance(),wallet.wallet.listCoins(),pending,
+                trust.snapshot.version,trust.stale(now),wallet.wallet.resumableTransfers(),wallet.wallet.onlineIntents(),
+                if(now>=trust.issuedAtSeconds)now-trust.issuedAtSeconds else null,
+                wallet.identity.walletId in trust.snapshot.revokedWallets,
+                wallet.identity.walletId.hex().take(12),pendingAmount,
+                if(page==Page.SETTLEMENT)wallet.wallet.settlementProofs().size else null,
+                wallet.wallet.incomingRecoveries(),
+                if(page==Page.HISTORY)wallet.wallet.paymentHistory() else emptyList(),
+                ProofPolicy.from(trust.snapshot.currentSignedPolicy[0].dict()))
+        }
+        if(justRegistered) {
+            screen()
+            text("UnplugPay",32f,bold=true)
+            space(40)
+            text("Portfel jest gotowy",34f,bold=true,center=true)
+            text("Certyfikat portfela i pakiet zaufania zostały zweryfikowane.",18f,pale,center=true)
+            val card=panel()
+            text("Dostępne środki",18f,pale,card)
+            text(PaymentEngine.formatAmount(snapshot.balance)+" OTC",36f,target=card,bold=true)
+            status=text(message.ifBlank{"Możesz odbierać płatności offline."},18f)
+            button("Przejdź do portfela"){justRegistered=false;launchAction("Odczyt portfela…"){""}}
+            return
         }
         screen()
-        text("OneTimeCash",28f)
-        text((c?.pseudonym?:"Portfel")+"  ·  "+(c?.profile?.name?:""),14f,muted)
-        text("Dostępne środki",15f,muted)
-        text(PaymentEngine.formatAmount(snapshot.balance)+" OTC-TEST",32f,accent)
-        text(if(online())"Internet dostępny — płatności nadal bezpośrednie" else "OFFLINE — płatności bez Internetu",14f,muted)
-        text("Wersja zaufania: "+snapshot.version+(if(snapshot.stale)" · nieaktualna (ostrzeżenie)" else ""),14f,muted)
-        text("Eksperymentalny prototyp · bez prawdziwych pieniędzy",13f,muted)
-        status=text(message.ifBlank { "Gotowy do operacji" },16f)
-        button("Zapłać") {
+        observedOnline=online()
+        text("UnplugPay",26f,bold=true)
+        text("Portfel · "+(c?.pseudonym?:"Portfel"),16f,pale)
+        status=text(message.ifBlank { "Gotowy do operacji" },18f,
+            if(message.startsWith("Operacja niepotwierdzona"))Color.rgb(255,195,166) else pale)
+        status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if(snapshot.blocked) {
+            val card=panel()
+            text("Portfel odwołany",22f,Color.rgb(255,195,166),card,true)
+            text("Nowe płatności są zablokowane. Możesz przesłać dowody emitentowi.",18f,pale,card)
+        }
+        fun paymentButtons() {
+            val actionRow=row()
+        button("Zapłać",target=actionRow,weight=1f) {
+            page=Page.PAYMENTS
             launchAction("Wyszukiwanie odbiorcy…") {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(false) { session ->
-                    outcome(engine.pay(this@WalletActivity,session){amount,name ->
-                        ask("Potwierdź płatność",PaymentEngine.formatAmount(amount)+" OTC-TEST dla "+name)
+                    outcome(engine.payWithDetails(this@WalletActivity,session){amount,name,change ->
+                        val current=withContext(Dispatchers.IO){wallet.wallet.balance()}
+                        confirmPayment(amount,name,change,if(current>=amount)current-amount else null)
                     })
                 }
             }
-        }
-        button("Odbierz") {
+        }.isEnabled=!snapshot.blocked && snapshot.balance>0uL
+        button("Odbierz",true,actionRow,1f) {
+            page=Page.PAYMENTS
             launchAction("Odbieranie…") {
-                val amount=askAmount("Kwota do odebrania")?:return@launchAction "Anulowano"
+                val amount=askAmount("Kwota do odebrania",minOf(snapshot.policy.holdMax,snapshot.policy.maxOutput))?:return@launchAction "Anulowano"
+                status.text="Oczekiwanie na płatnika · "+format(amount)+" OTC"
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(true){ session->outcome(engine.receive(session,amount)) }
             }
+        }.isEnabled=!snapshot.blocked
         }
-        button("Ponów odbiór oczekującej płatności") {
-            launchAction("Wznawianie odbioru…") {
-                val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                useRadio(true){ session->outcome(engine.receive(session,0uL)) }
+        when(page) {
+            Page.HOME -> {
+                heading("Witaj, "+(c?.pseudonym?:""),if(online())"Internet dostępny" else "OFFLINE · płatności bez Internetu")
+                val card=panel()
+                text("Dostępne środki",18f,pale,card)
+                text(format(snapshot.balance),46f,target=card,bold=true)
+                text("OTC",16f,pale,card)
+                paymentButtons()
+                val trust=panel()
+                text("Pakiet zaufania v"+snapshot.version,20f,
+                    if(snapshot.stale)Color.rgb(255,202,127) else Color.rgb(169,240,211),trust,true)
+                text("Wiek pakietu: "+trustAge(snapshot.age),18f,pale,trust)
+                if(snapshot.stale)text("Pakiet nieaktualny — ostrzeżenie, nie blokada płatności.",18f,pale,trust)
+                val transfers=panel()
+                text("Stan operacji",22f,target=transfers,bold=true)
+                text("Niedostarczone płatności: "+snapshot.pending.size,18f,pale,transfers)
+                snapshot.pendingAmount?.let { text("Kwota niedostarczonych: "+format(it)+" OTC",16f,pale,transfers) }
+                val uncertain=snapshot.coins.filter{it.state==CoinState.UNCERTAIN}
+                val uncertainAmount=runCatching{ProtocolSchema.checkedSum(uncertain.map{it.coin.output.amount})}.getOrNull()
+                text("Niepewne wejścia: "+uncertain.size+
+                    (uncertainAmount?.let{" · "+format(it)+" OTC" }?:""),18f,pale,transfers)
+                text("Wnioski online: "+snapshot.onlineIntents.size,18f,pale,transfers)
+                if(snapshot.pending.isNotEmpty()||snapshot.signing.isNotEmpty()||snapshot.incoming.any{!it.accepted})
+                    button("Sprawdź status transferu",true,transfers){navigate(Page.PAYMENTS)}
+                button("Zarządzaj środkami",true){navigate(Page.FUNDS)}
+                button("Rozlicz",true){navigate(Page.SETTLEMENT)}
+                button("Bezpieczeństwo",true){navigate(Page.SETTINGS)}
+                button("Odśwież saldo",true){navigate(Page.HOME)}
             }
-        }
-        if(snapshot.pending.isNotEmpty()) button("Ponów dostarczenie ("+snapshot.pending.size+")") {
+            Page.PAYMENTS -> {
+                heading("Płatności","Bezpośrednie połączenie między telefonami")
+                paymentButtons()
+                text("Status transferów",24f,bold=true)
+                val waiting=snapshot.incoming.filter{!it.accepted}
+                if(snapshot.pending.isEmpty()&&snapshot.signing.isEmpty()&&waiting.isEmpty())
+                    text("Brak transferów wymagających wznowienia.",18f,pale)
+                waiting.forEach { record ->
+                    val card=panel()
+                    text("Oczekujący odbiór",22f,Color.rgb(255,202,127),card,true)
+                    text(format(record.amount)+" OTC",22f,target=card,bold=true)
+                    text("Transfer "+record.txId.hex().take(12),16f,pale,card)
+                    button("Wznów odbiór",target=card) {
+                        launchAction("Wznawianie wybranej płatności…") {
+                            val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
+                            useRadio(true){ session->
+                                engine.receiveResume(session,record.txId)
+                                "Odbiór potwierdzony — bez podwójnego zaliczenia."
+                            }
+                        }
+                    }
+                }
+        snapshot.pending.forEach { pending ->
+            val card=panel()
+            text("Oczekuje na dostarczenie",22f,Color.rgb(255,202,127),card,true)
+            text("Transfer "+pending.txId.hex().take(12),16f,pale,card)
+            text("Podpis zapisany. Nie twórz nowej płatności.",18f,pale,card)
+            button("Wznów dostarczenie",target=card) {
             launchAction("Wznawianie dostarczenia…") {
-                val pending=snapshot.pending.first()
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(false){ session->outcome(engine.retry(session,pending)) }
             }
         }
-        if(snapshot.signing.isNotEmpty()) {
-            button("Dokończ podpisywanie ("+snapshot.signing.size+")") {
+            }
+        snapshot.signing.forEach { plan ->
+            val card=panel()
+            text("Niedokończone podpisy",22f,Color.rgb(255,202,127),card,true)
+            text(format(plan.amount)+" OTC · "+plan.peerName,18f,pale,card)
+            button("Dokończ tę płatność",target=card) {
                 launchAction("Kontynuowanie podpisów…") {
-                    val plan=snapshot.signing.first()
                     val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                     outcome(engine.finishSigning(this@WalletActivity,plan){amount,name->
-                        ask("Dokończ tę samą płatność",PaymentEngine.formatAmount(amount)+" OTC-TEST dla "+name)
+                        ask("Dokończ tę samą płatność",PaymentEngine.formatAmount(amount)+" OTC dla "+name)
                     })
                 }
             }
-            button("Anuluj niepodpisany intent") {
+            button("Anuluj niepodpisany intent",true,card) {
                 launchAction("Anulowanie…") {
-                    val plan=snapshot.signing.first()
                     if(!ask("Anuluj przygotowanie","Możliwe tylko przed rozpoczęciem podpisu."))return@launchAction "Anulowano operację"
                     if(withContext(Dispatchers.IO){wallet.wallet.cancelUnsigned(plan.txId)})"Przygotowanie anulowane"
                     else "Nie można odblokować już podpisywanych wejść"
                 }
             }
         }
+            }
+            Page.HISTORY -> {
+                heading("Historia","Płatności i operacje emitenta")
+                text("Daty są lokalnym czasem zapisu, nie dowodem czasu transakcji.",14f,pale)
+                val filters=row()
+                val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+                var direction=0
+                var query=""
+                lateinit var all:Button
+                lateinit var incoming:Button
+                lateinit var outgoing:Button
+                fun refreshHistory() {
+                    if(work?.isActive==true && results.childCount>0)return
+                    // Remove stale row controls from the activity-wide busy-state registry.
+                    fun detachControls(view:View) {
+                        if(view is Button)buttons.remove(view)
+                        if(view is android.view.ViewGroup)for(i in 0 until view.childCount)detachControls(view.getChildAt(i))
+                    }
+                    detachControls(results)
+                    results.removeAllViews()
+                    val matches=snapshot.history.filter { rec ->
+                        (direction==0||direction==1&&rec.incoming||direction==2&&!rec.incoming&&rec.kind!="REFRESH") &&
+                            (query.isBlank()||rec.txId.hex().contains(query,true)||rec.peer.contains(query,true)||
+                                format(rec.amount).contains(query,true)||historyState(rec.state).contains(query,true)||historyKind(rec.kind).contains(query,true))
+                    }
+                    if(matches.isEmpty())text("Brak pasujących płatności",18f,pale,results)
+                    matches.take(100).forEach { rec ->
+                        val card=panel(results)
+                        val directionLabel=if(rec.kind=="REFRESH")"Bez zmiany wartości" else if(rec.incoming)"Wpływ" else "Wydatek"
+                        text(directionLabel+" · "+historyKind(rec.kind),18f,pale,card,true)
+                        val signedOrReceived=rec.incoming||rec.state in setOf("DELIVERED","SIGNED_PENDING","SETTLED")
+                        val prefix=if(rec.kind=="REFRESH")"" else if(rec.incoming)"+" else if(signedOrReceived)"−" else ""
+                        text(prefix+format(rec.amount)+" OTC",24f,target=card,bold=true)
+                        if(!signedOrReceived)text("Kwota zlecenia, nie potwierdzony wydatek.",14f,pale,card)
+                        text(historyState(rec.state),18f,pale,card)
+                        text("ID "+rec.txId.hex().take(12)+" · "+(if(rec.kind=="PAYMENT")"Portfel " else "")+rec.peer.take(12),14f,pale,card)
+                        text(rec.recordedAt?.let{DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(it))}
+                            ?:"Data zapisu nieznana (starszy rekord)",14f,pale,card)
+                        if(rec.incoming&&rec.kind=="PAYMENT")button("Wyślij ponownie potwierdzenie",true,card) {
+                            launchAction("Odtwarzanie potwierdzenia…") {
+                                val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
+                                useRadio(true){session->
+                                    engine.receiveResume(session,rec.txId)
+                                    "Potwierdzenie istniejącego odbioru wysłane — bez ponownego zasilenia."
+                                }
+                            }
+                        }
+                    }
+                    if(matches.size>100)text("Pokazano 100 pasujących płatności.",16f,pale,results)
+                    all.isSelected=direction==0;incoming.isSelected=direction==1;outgoing.isSelected=direction==2
+                    all.contentDescription="Wszystkie"+if(direction==0)", wybrano" else ""
+                    incoming.contentDescription="Wpływy"+if(direction==1)", wybrano" else ""
+                    outgoing.contentDescription="Wydatki"+if(direction==2)", wybrano" else ""
+                    listOf(all,incoming,outgoing).forEach { it.alpha=if(it.isSelected)1f else .65f }
+                }
+                all=button("Wszystkie",true,filters,1f){direction=0;refreshHistory()}
+                incoming=button("Wpływy",true,filters,1f){direction=1;refreshHistory()}
+                outgoing=button("Wydatki",true,filters,1f){direction=2;refreshHistory()}
+                input("Szukaj po ID, kwocie lub statusie",""){query=it;refreshHistory()}
+                root.addView(results)
+                refreshHistory()
+                text("Monety i ich stany",24f,bold=true)
+                if(snapshot.coins.isEmpty())text("Brak zapisanych monet",18f,pale)
+                snapshot.coins.takeLast(100).reversed().forEach { coin ->
+                    val card=panel()
+                    text(format(coin.coin.output.amount)+" OTC",22f,target=card,bold=true)
+                    text(stateLabel(coin.state),18f,pale,card)
+                    text("Moneta "+coin.coin.coinId.hex().take(12),14f,pale,card)
+                }
+                button("Odśwież historię",true){navigate(Page.HISTORY)}
+            }
+            Page.FUNDS -> {
+                heading("Zarządzaj środkami","Emisja, wykup i odświeżanie wymagają Internetu")
+                text(format(snapshot.balance)+" OTC",36f,bold=true)
+                if(!online())text("Brak Internetu. Możesz nadal wykonywać płatności offline.",18f,pale)
+        button("Zasil portfel (online)") {
+            launchAction("Zasilanie portfela…") {
+                require(online()){"Wymagany Internet"}
+                val amount=askAmount("Kwota emisji",snapshot.policy.maxOutput)?:return@launchAction "Anulowano"
+                MintClient(this@WalletActivity,setup,wallet).mint(amount)
+                "Zweryfikowana emisja zapisana"
+            }
+        }.isEnabled=!snapshot.blocked && online()
         val available=snapshot.coins.filter{it.state==CoinState.AVAILABLE}
-        if(available.isNotEmpty()) {
+        run {
             listOf(OnlineKind.REDEEM to "Wykup monetę (online)",OnlineKind.REFRESH to "Odśwież monetę (online)").forEach { (kind,label)->
-                button(label) {
+                button(label,true) {
                     launchAction(label+"…") {
                         require(online()) { "Wymagany Internet" }
                         val selected=chooseCoin(available)?:return@launchAction "Anulowano"
-                        if(!ask(label,PaymentEngine.formatAmount(selected.coin.output.amount)+" OTC-TEST; podpis zużywa stary klucz."))
+                        if(!ask(label,PaymentEngine.formatAmount(selected.coin.output.amount)+" OTC; podpis zużywa stary klucz."))
                             return@launchAction "Anulowano"
                         val op=OnlineOperations(this@WalletActivity,wallet,requireNotNull(c).profile)
                         val intent=op.prepare(kind,selected.coin.coinId)
+                        page=Page.SETTLEMENT
                         if(op.authorize(this@WalletActivity,intent))"Podpisany wniosek zapisany — prześlij raport"
                         else "Wniosek niepewny lub klucz utracony; saldo nie zostało przywrócone"
                     }
-                }
+                }.isEnabled=!snapshot.blocked && online() && available.isNotEmpty()
             }
         }
-        snapshot.onlineIntents.firstOrNull{it.state=="PREPARED"}?.let{intent->
+                text("Odświeżanie skraca historię monety, nie zwiększa jej wartości.",18f,pale)
+                button("Rozliczenie wniosków",true){navigate(Page.SETTLEMENT)}
+                button("Wróć do portfela",true){navigate(Page.HOME)}
+            }
+            Page.SETTLEMENT -> {
+                heading("Rozliczenie","Prześlij dowody i wnioski do emitenta")
+                val card=panel()
+                text("Zapisane grafy dowodowe: "+(snapshot.proofCount?:0),18f,target=card)
+                text("Wnioski online: "+snapshot.onlineIntents.size,18f,pale,card)
+                text("Liczba grafów nie jest liczbą nierozliczonych transakcji.",16f,pale,card)
+                snapshot.onlineIntents.forEach{ text(it.kind.name+" · "+it.state,16f,pale,card) }
+                if(!online())text("Połącz się z Internetem, aby rozliczyć operacje.",18f,pale)
+        snapshot.onlineIntents.filter{it.state=="PREPARED"}.forEach{intent->
+            text(intent.kind.name+" · przygotowany",18f,pale)
             button("Wznów przygotowany wniosek online"){
                 launchAction("Wznawianie wniosku…"){
-                    require(online())
+                    require(online()){"Wymagany Internet"}
                     val op=OnlineOperations(this@WalletActivity,wallet,requireNotNull(c).profile)
                     if(op.authorize(this@WalletActivity,intent))"Wniosek podpisany; prześlij raport" else "Podpis niepewny"
                 }
-            }
+            }.isEnabled=online() && !snapshot.blocked
             button("Anuluj niepodpisany wniosek online"){
                 launchAction("Anulowanie…"){
                     if(withContext(Dispatchers.IO){wallet.wallet.cancelOnlineUnsigned(intent.id)})"Wniosek anulowany" else "Nie można odblokować monety"
                 }
             }
         }
-        button("Zasil portfel testowy (online)") {
-            launchAction("Emisja testowa…") {
-                val amount=askAmount("Kwota emisji")?:return@launchAction "Anulowano"
-                MintClient(this@WalletActivity,setup,wallet).mint(amount)
-                "Zweryfikowana emisja zapisana"
-            }
-        }
         button("Prześlij raport rozliczeniowy (online)") {
             launchAction("Wysyłanie raportu…") {
+                require(online()){"Wymagany Internet"}
                 SettlementClient(this@WalletActivity,wallet,IssuerHttpClient(requireNotNull(c).url)).upload()
                 "Zweryfikowano podpisaną odpowiedź emitenta; sprawdź stan monet"
             }
+        }.isEnabled=online()
+                button("Wróć do portfela",true){navigate(Page.HOME)}
+            }
+            Page.SETTINGS -> {
+                heading("Bezpieczeństwo","Stan portfela i urządzenia")
+                val card=panel()
+                text("Portfel "+snapshot.walletId,18f,target=card,bold=true)
+                text(if(snapshot.blocked)"Certyfikat: odwołany" else "Certyfikat: zarejestrowany, brak znanego odwołania",18f,pale,card)
+                text("Pakiet zaufania v"+snapshot.version+" · "+trustAge(snapshot.age),18f,pale,card)
+                text(if(secure())"Blokada ekranu aktywna" else "Brak bezpiecznej blokady ekranu",18f,pale,card)
+                text("Wyłączenie blokady ekranu może trwale unieważnić klucze monet.",18f,Color.rgb(255,202,127),card)
+                button("Wróć do portfela",true){navigate(Page.HOME)}
+            }
         }
-        button("Odśwież saldo") { launchAction("Odczyt portfela…"){ "Saldo odczytane" } }
-        text("Historia monet i ich stan",20f)
-        if(snapshot.coins.isEmpty())text("Brak zapisanych monet",14f,muted)
-        snapshot.coins.takeLast(100).reversed().forEach { coin ->
-            text(PaymentEngine.formatAmount(coin.coin.output.amount)+" OTC-TEST · "+stateLabel(coin.state),14f,muted)
-        }
-        if(snapshot.onlineIntents.isNotEmpty()) {
-            text("Wnioski online",20f)
-            snapshot.onlineIntents.forEach{ text(it.kind.name+" · "+it.state,14f,muted) }
-        }
-        button("Diagnostyka sprzętu"){diagnostics()}
+        navigation()
+    }
+    private fun format(value:ULong)=PaymentEngine.formatAmount(value).replace('.',',')
+    private fun trustAge(seconds:ULong?):String=when {
+        seconds==null->"nieznany (sprawdź zegar urządzenia)"
+        seconds>=86400uL->(seconds/86400uL).toString()+" dni"
+        seconds>=3600uL->(seconds/3600uL).toString()+" godz."
+        else->(seconds/60uL).toString()+" min"
     }
     private data class Snapshot(val balance:ULong,val coins:List<LocalCoin>,val pending:List<PendingDelivery>,
-                                val version:ULong,val stale:Boolean,val signing:List<SigningPlan>,val onlineIntents:List<OnlineIntent>)
+                                val version:ULong,val stale:Boolean,val signing:List<SigningPlan>,val onlineIntents:List<OnlineIntent>,
+                                val age:ULong?,val blocked:Boolean,val walletId:String,val pendingAmount:ULong?,val proofCount:Int?,
+                                val incoming:List<WalletRepository.IncomingRecovery>,
+                                val history:List<WalletRepository.PaymentHistoryRow>,val policy:ProofPolicy)
+    private fun historyKind(value:String)=when(value) {
+        "ISSUE"->"Zasilenie"
+        "REDEEM"->"Wykup"
+        "REFRESH"->"Odświeżenie"
+        else->"Płatność offline"
+    }
+    private fun historyState(value:String)=when(value) {
+        "ACCEPTED"->"Zapisano"
+        "SETTLED"->"Rozliczono"
+        "BLOCKED"->"Zablokowano"
+        "DELIVERED"->"Dostarczono"
+        "SIGNED_PENDING"->"Podpisano · oczekuje na dostarczenie"
+        "PREPARED"->"Przygotowano"
+        "SIGNING"->"Podpisywanie"
+        "CANCELLED"->"Anulowano przed podpisem"
+        "UNCERTAIN"->"Niepewna"
+        "LOST"->"Utracona"
+        "QUARANTINED"->"Kwarantanna"
+        else->value
+    }
     private fun stateLabel(s:CoinState):String=when(s) {
         CoinState.AVAILABLE->"dostępna"
         CoinState.PREPARED,CoinState.SIGNING,CoinState.SIGNATURE_SAVED->"zablokowana do płatności"
@@ -222,51 +587,232 @@ class WalletActivity:Activity() {
         PaymentOutcome.Cancelled->"Anulowano przed podpisaniem"
     }
 
-    private fun renderSetup(c:SetupConfig?,message:String) {
-        screen();text("OneTimeCash",28f);text("Rejestracja portfela testowego",18f)
-        status=text(message.ifBlank { "Wymagana konfiguracja emitenta i bezpieczna blokada ekranu." },14f,muted)
-        if(c!=null) {
-            text("Zapisana konfiguracja: "+c.pseudonym+" · "+c.profile.name,16f)
-            button("Zarejestruj / wznów rejestrację") { launchAction("Rejestrowanie…"){
-                runtime=setup.register(); "Portfel zarejestrowany"
-            } }
-        } else {
-            text("Klucz publiczny i identyfikator sieci muszą pochodzić z niezależnie zweryfikowanego źródła.",14f,muted)
-            val url=input("Adres HTTPS emitenta")
-            val network=input("network_id (64 znaki hex)")
-            val issuer=input("SPKI emitenta (Base64)")
-            val name=input("Pseudonim portfela")
-            val patch=input("Minimalne poprawki OS (RRRRMM)",InputType.TYPE_CLASS_NUMBER).apply { setText("202601") }
-            val profile=Spinner(this).apply {
-                adapter=ArrayAdapter(this@WalletActivity,android.R.layout.simple_spinner_dropdown_item,listOf("STRONGBOX","TEE"))
-                root.addView(this)
+    private fun secure()=getSystemService(KeyguardManager::class.java)?.isDeviceSecure==true
+    private fun goStep(destination:Step) {
+        hardwareCheck?.cancel();hardwareCheck=null
+        step=destination
+        renderSetup(setup.config(),"")
+    }
+    private fun check(label:String,value:Boolean,target:LinearLayout=root) {
+        text((if(value)"✓  " else "—  ")+label,18f,if(value)green else amber,target)
+    }
+    private fun checkBox(label:String,checked:Boolean,changed:(Boolean)->Unit):CheckBox=CheckBox(this).apply {
+        text=label;textSize=18f;setTextColor(uiTextColor)
+        buttonTintList=ColorStateList.valueOf(blue);isChecked=checked
+        minimumHeight=dp(48);setOnCheckedChangeListener { _,v->changed(v) }
+        root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
+    }
+    private suspend fun strongestProfile():LocalCompatibility? {
+        val preflight=ActivationPreflight(secure())
+        return preflight.selectStrongest { preflight.probe(this,it) }
+    }
+    private suspend fun registerChecked():String {
+        try {
+            runtime=setup.register { profile ->
+                withContext(Dispatchers.Main.immediate) {
+                    if(profileChoice==profile && secure()) true
+                    else {
+                        val evidence=ActivationPreflight(secure()).probe(this@WalletActivity,profile)
+                        if(evidence==UsageLimitEvidence.INVALID) false
+                        else { profileChoice=profile;true }
+                    }
+                }
             }
-            val experimental=CheckBox(this).apply {
-                text="Zgadzam się na eksperymentalny profil sprzętowy (OTC-TEST)"
-                setTextColor(Color.WHITE);root.addView(this)
-            }
-            button("Zapisz konfigurację i zarejestruj") { launchAction("Rejestrowanie…"){
-                require(experimental.isChecked) { "Brak zakwalifikowanych urządzeń; wymagany jawny tryb eksperymentalny" }
-                val net=network.text.toString().trim();require(net.matches(Regex("[0-9a-fA-F]{64}")))
-                val c=SetupConfig(url.text.toString().trim(),net.idBytes(),
-                    Bytes.of(Base64.decode(issuer.text.toString().trim(),Base64.DEFAULT)),
-                    name.text.toString().trim(),HardwareProfile.valueOf(profile.selectedItem.toString()),
-                    patch.text.toString().toInt(),true)
-                withContext(Dispatchers.IO){setup.configure(c)}
-                runtime=setup.register();"Portfel zarejestrowany"
-            } }
+        } catch(_:ProbeInterrupted) {
+            currentCoroutineContext().ensureActive()
+            return "Sprawdzenie telefonu przerwane. Spróbuj ponownie."
         }
-        button("Diagnostyka sprzętu"){diagnostics()}
+        justRegistered=true
+        return "Portfel zarejestrowany"
+    }
+    private fun renderSetup(c:SetupConfig?,message:String) {
+        if(c!=null) {
+            screen(true)
+            text("UnplugPay",28f,bold=true)
+            heading("Dokończ rejestrację","Aktywacja portfela u emitenta")
+            status=text(message.ifBlank{"Rejestracja wymaga połączenia z emitentem."},18f,muted)
+            val card=panel()
+            text(c.pseudonym,24f,target=card,bold=true)
+            check("Bezpieczna blokada ekranu",secure(),card)
+            check("Internet dostępny",online(),card)
+            button("Zarejestruj / wznów rejestrację") {
+                launchAction("Rejestrowanie…") {
+                    require(online()){"Połącz się z Internetem"}
+                    require(secure()){"Ustaw bezpieczną blokadę ekranu"}
+                    registerChecked()
+                }
+            }
+            button("Ustaw blokadę ekranu",true){openSecuritySettings()}
+            button("Sprawdź ponownie",true){renderSetup(c,"")}
+            return
+        }
+        screen(step!=Step.WELCOME)
+        text("UnplugPay",28f,bold=true)
+        if(step!=Step.WELCOME) {
+            val index=step.ordinal
+            text("Krok "+index+" z 4",16f,muted,bold=true)
+            val progress=row()
+            repeat(4){i->
+                progress.addView(View(this).apply{background=rounded(if(i<index)blue else Color.rgb(215,224,242),4)},
+                    LinearLayout.LayoutParams(0,dp(5),1f).apply{rightMargin=dp(5)})
+            }
+        }
+        status=text(message,18f,muted)
+        when(step) {
+            Step.WELCOME -> {
+                space(28)
+                val hero=panel();space(18,hero)
+                text("↔",76f,Color.WHITE,hero,true,true).importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                text("Płać. Nawet bez Internetu.",36f,Color.WHITE,hero,true,true)
+                text("Przesyłaj środki między telefonami i odbieraj je bez połączenia z siecią.",18f,pale,hero,center=true)
+                space(18,hero);space(16)
+                text("Jednorazowa rejestracja wymaga Internetu. Płatności później działają offline.",18f,pale)
+                button("Utwórz portfel"){goStep(Step.HARDWARE)}
+            }
+            Step.HARDWARE -> {
+                heading("Sprawdźmy Twój telefon","")
+                profileChoice=null
+                val card=panel()
+                space(24,card)
+                val result=text("Sprawdzanie…",30f,target=card,bold=true,center=true)
+                result.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+                val spinner=ProgressBar(this).apply { isIndeterminate=true }
+                card.addView(spinner,LinearLayout.LayoutParams(dp(42),dp(42)).apply{gravity=Gravity.CENTER_HORIZONTAL})
+                space(24,card)
+                val next=button("Kontynuuj"){goStep(Step.PROFILE)}
+                next.visibility=View.GONE
+                val retry=button("Sprawdź ponownie",true){goStep(Step.HARDWARE)}
+                retry.visibility=View.GONE
+                val lock=button("Ustaw blokadę ekranu",true){openSecuritySettings()}
+                lock.visibility=View.GONE
+                button("Wróć",true){goStep(Step.WELCOME)}
+                if(!secure()) {
+                    spinner.visibility=View.GONE
+                    result.text="Telefon niezgodny"
+                    status.text="Aby sprawdzić zgodność, ustaw blokadę ekranu."
+                    lock.visibility=View.VISIBLE
+                } else {
+                    hardwareCheck?.cancel()
+                    hardwareCheck=scope.launch {
+                        val chosen=try {
+                            strongestProfile()
+                        } catch(e:ProbeInterrupted) {
+                            ensureActive()
+                            spinner.visibility=View.GONE
+                            result.text="Sprawdzenie przerwane"
+                            status.text="Potwierdź test zabezpieczeń, aby sprawdzić telefon."
+                            retry.visibility=View.VISIBLE
+                            return@launch
+                        }
+                        ensureActive()
+                        if(step!=Step.HARDWARE)return@launch
+                        profileChoice=chosen?.profile
+                        spinner.visibility=View.GONE
+                        result.text=if(chosen!=null)"Telefon zgodny" else "Telefon niezgodny"
+                        result.setTextColor(if(chosen!=null)green else amber)
+                        if(chosen!=null) {
+                            if(chosen.limit==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
+                                status.text="Lokalny test przeszedł. Zgodność z wymaganiami emitenta sprawdzimy przy aktywacji."
+                            next.visibility=View.VISIBLE
+                        } else retry.visibility=View.VISIBLE
+                    }
+                }
+            }
+            Step.PROFILE -> {
+                heading("Jak mamy Cię nazywać?","Pseudonim będzie widoczny dla drugiej strony płatności.")
+                text("Nie podawaj pełnych danych osobowych. Pseudonim nie potwierdza tożsamości.",18f,muted)
+                val name=input("Nazwa wyświetlana",draftName){draftName=it}
+                button("Kontynuuj") {
+                    val value=draftName.trim()
+                    if(value.isBlank()||value.toByteArray(Charsets.UTF_8).size>128)name.error="Podaj pseudonim (maksymalnie 128 bajtów)"
+                    else{draftName=value;goStep(Step.SECURITY)}
+                }
+                button("Wróć",true){goStep(Step.HARDWARE)}
+            }
+            Step.SECURITY -> {
+                heading("Zabezpiecz portfel","Potwierdzaj podpisy płatności biometrią lub blokadą ekranu.")
+                val card=panel()
+                check("Bezpieczna blokada ekranu",secure(),card)
+                text("Wyłączenie blokady ekranu może trwale unieważnić klucze monet. Utraconych środków nie można automatycznie przywrócić.",18f,amber,card,true)
+                button("Ustawienia zabezpieczeń",true){openSecuritySettings()}
+                checkBox("Rozumiem ryzyko utraty środków po wyłączeniu blokady ekranu.",securityAccepted){securityAccepted=it}
+                button("Kontynuuj") {
+                    if(!secure())status.text="Ustaw PIN, wzór lub hasło blokady ekranu."
+                    else if(!securityAccepted)status.text="Potwierdź zapoznanie się z ostrzeżeniem."
+                    else goStep(Step.ISSUER)
+                }
+                button("Wróć",true){goStep(Step.PROFILE)}
+            }
+            Step.ISSUER -> {
+                heading("Aktywuj portfel","Jednorazowa rejestracja u emitenta")
+                check("Internet dostępny",online())
+                text("Pseudonim: "+draftName,18f,muted)
+                text("Konfiguracja emitenta",22f,bold=true)
+                text("Adres, klucz publiczny i identyfikator sieci uzyskaj z niezależnie zweryfikowanego źródła. Nie pobieramy automatycznie niezaufanego klucza.",18f,muted)
+                input("Adres HTTPS emitenta",draftUrl,InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI){draftUrl=it}
+                input("network_id (64 znaki hex)",draftNetwork){draftNetwork=it}
+                input("SPKI emitenta (Base64)",draftIssuer){draftIssuer=it}
+                input("Minimalne poprawki OS (RRRRMM)",draftPatch,InputType.TYPE_CLASS_NUMBER){draftPatch=it}
+                button("Aktywuj portfel") {
+                    launchAction("Rejestrowanie portfela…") {
+                        require(online()){"Połącz się z Internetem"}
+                        require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
+                        status.text="Sprawdzanie zgodności telefonu…"
+                        val profile=profileChoice?:try { strongestProfile()?.profile?:error("Telefon niezgodny") }
+                            catch(_:ProbeInterrupted){return@launchAction "Sprawdzenie telefonu przerwane. Spróbuj ponownie."}
+                        profileChoice=profile
+                        val net=draftNetwork.trim();require(net.matches(Regex("[0-9a-fA-F]{64}"))){"Niepoprawny network_id"}
+                        val patch=draftPatch.trim();require(patch.matches(Regex("[0-9]{6}"))&&patch.takeLast(2).toInt() in 1..12){"Podaj poprawki w formacie RRRRMM"}
+                        val conf=SetupConfig(draftUrl.trim(),net.idBytes(),
+                            Bytes.of(Base64.decode(draftIssuer.trim(),Base64.DEFAULT)),
+                            draftName.trim(),profile,patch.toInt(),true)
+                        withContext(Dispatchers.IO){setup.configure(conf)}
+                        registerChecked()
+                    }
+                }
+                button("Wróć",true){goStep(Step.SECURITY)}
+            }
+        }
+    }
+    private fun openSecuritySettings() {
+        returningFromSecurity=true
+        startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+    }
+    override fun onResume() {
+        super.onResume()
+        if(returningFromSecurity&&::setup.isInitialized&&runtime==null&&work?.isActive!=true) {
+            returningFromSecurity=false;renderSetup(setup.config(),"")
+        }
+    }
+    @Deprecated("Native Activity back navigation")
+    override fun onBackPressed() {
+        if(step==Step.HARDWARE&&runtime==null&&setup.config()==null) {
+            goStep(Step.WELCOME);return
+        }
+        if(work?.isActive==true) {
+            radio?.close()
+            status.text="Operacja w toku. Przerwanie łączności nie przywraca podpisanych środków."
+            return
+        }
+        if(runtime!=null&&(page!=Page.HOME||justRegistered)) {
+            justRegistered=false;navigate(Page.HOME);return
+        }
+        if(runtime==null&&setup.config()==null&&step!=Step.WELCOME) {
+            goStep(Step.entries[step.ordinal-1]);return
+        }
+        super.onBackPressed()
     }
     private fun launchAction(label:String,action:suspend ()->String) {
         if(work?.isActive==true)return
+        val previousButtons=buttons.associateWith{it.isEnabled}
         buttons.forEach { it.isEnabled=false };status.text=label
         work=scope.launch {
             val message=try { action() } catch(e:CancellationException){throw e}
                 catch(e:Exception) { "Operacja niepotwierdzona: "+safeError(e) }
             finally { radio?.close();radio=null }
-            try { render(message) } catch(e:Exception) {
-                status.text="Błąd odczytu: "+safeError(e);buttons.forEach{it.isEnabled=true}
+            try { render(message) } catch(e:CancellationException){throw e} catch(e:Exception) {
+                status.text="Błąd odczytu: "+safeError(e)
+                previousButtons.forEach { (button,enabled)->if(button in buttons)button.isEnabled=enabled }
             }
         }
     }
@@ -275,16 +821,19 @@ class WalletActivity:Activity() {
         val adapter=NearbyTransport(this);radio=adapter
         try {
             val session=if(receiver)adapter.advertise() else adapter.discover()
-            val ok=ask("Porównaj kod na obu telefonach",session.authToken+"\nPotwierdź tylko, jeśli kody są takie same.")
+            connectionToken=session.authToken
+            val ok=confirmConnection(session.authToken)
             session.accept(ok)
+            if(!ok)return "Odrzucono połączenie — nie utworzono podpisu nowej płatności"
+            status.text="Uwierzytelnianie i weryfikacja płatności…"
             return action(session)
-        } finally { adapter.close();radio=null }
+        } finally { adapter.close();radio=null;connectionToken=null }
     }
-    private suspend fun ask(title:String,message:String):Boolean=withContext(Dispatchers.Main) {
+    private suspend fun ask(title:String,message:String,positive:String="Potwierdź",negative:String="Anuluj"):Boolean=withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { c ->
             val dialog=AlertDialog.Builder(this@WalletActivity).setTitle(title).setMessage(message)
-                .setPositiveButton("Potwierdź"){_,_->if(c.isActive)c.resume(true)}
-                .setNegativeButton("Anuluj"){_,_->if(c.isActive)c.resume(false)}
+                .setPositiveButton(positive){_,_->if(c.isActive)c.resume(true)}
+                .setNegativeButton(negative){_,_->if(c.isActive)c.resume(false)}
                 .setOnCancelListener{if(c.isActive)c.resume(false)}.create()
             dialog.show()
             c.invokeOnCancellation { runOnUiThread { dialog.dismiss() } }
@@ -292,7 +841,7 @@ class WalletActivity:Activity() {
     }
     private suspend fun chooseCoin(coins:List<LocalCoin>):LocalCoin?=withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { c ->
-            val labels=coins.map{PaymentEngine.formatAmount(it.coin.output.amount)+" OTC-TEST · "+it.coin.coinId.hex().take(8)}
+            val labels=coins.map{PaymentEngine.formatAmount(it.coin.output.amount)+" OTC · "+it.coin.coinId.hex().take(8)}
             val dialog=AlertDialog.Builder(this@WalletActivity).setTitle("Wybierz monetę")
                 .setItems(labels.toTypedArray()){_,index->if(c.isActive)c.resume(coins[index])}
                 .setNegativeButton("Anuluj"){_,_->if(c.isActive)c.resume(null)}
@@ -300,21 +849,128 @@ class WalletActivity:Activity() {
             dialog.show();c.invokeOnCancellation{runOnUiThread{dialog.dismiss()}}
         }
     }
-    private suspend fun askAmount(title:String):ULong?=withContext(Dispatchers.Main) {
+    /** Full-height native sheet: scrollable content and separate bottom CTA. No IME needed for amounts. */
+    private data class Sheet(val dialog:Dialog,val body:LinearLayout,val footer:LinearLayout)
+    private fun paymentSheet():Sheet {
+        val dialog=Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val frame=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL;setBackgroundColor(navy)
+            setPadding(dp(20),dp(12),dp(20),dp(12))
+        }
+        val body=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
+        val scroll=ScrollView(this).apply {isFillViewport=true;addView(body)}
+        val footer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        frame.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        frame.addView(footer,LinearLayout.LayoutParams(-1,-2))
+        dialog.setContentView(frame)
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(navy));setDecorFitsSystemWindows(false)
+        }
+        frame.setOnApplyWindowInsetsListener { view,insets ->
+            val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val ime=insets.getInsets(WindowInsets.Type.ime())
+            view.setPadding(dp(20)+bars.left,dp(12)+bars.top,dp(20)+bars.right,dp(12)+maxOf(bars.bottom,ime.bottom))
+            insets
+        }
+        return Sheet(dialog,body,footer)
+    }
+    private fun showSheet(sheet:Sheet) {
+        sheet.dialog.show()
+        sheet.dialog.window?.setLayout(-1,-1)
+        sheet.dialog.window?.decorView?.requestApplyInsets()
+    }
+    private suspend fun confirmConnection(token:String):Boolean=withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { c ->
-            val value=EditText(this@WalletActivity).apply {
-                inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;hint="30,00"
+            val sheet=paymentSheet()
+            fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
+            text("Połącz telefony",30f,Color.WHITE,sheet.body,true)
+            text("Porównaj kod na obu ekranach.",18f,pale,sheet.body)
+            val card=panel(sheet.body)
+            text(token,40f,Color.WHITE,card,true,true)
+            text("Ten kod potwierdza połączenie, a nie płatność. Kontynuuj wyłącznie przy identycznych kodach.",18f,pale,sheet.body)
+            button("Kody identyczne",target=sheet.footer){finish(true)}
+            button("Kody różne / anuluj",true,sheet.footer){finish(false)}
+            sheet.dialog.setOnCancelListener{if(c.isActive)c.resume(false)}
+            showSheet(sheet)
+            c.invokeOnCancellation{runOnUiThread{sheet.dialog.dismiss()}}
+        }
+    }
+    private suspend fun confirmPayment(amount:ULong,name:String,change:ULong,remaining:ULong?):Boolean=withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { c ->
+            val sheet=paymentSheet()
+            fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
+            text("Potwierdź płatność",30f,Color.WHITE,sheet.body,true)
+            val card=panel(sheet.body)
+            text("Kwota",16f,pale,card)
+            text(format(amount)+" OTC",36f,Color.WHITE,card,true)
+            text("Odbiorca: "+name,20f,Color.WHITE,card,true)
+            text("Kod połączenia: "+(connectionToken?:"—"),18f,pale,card)
+            text("Reszta z wybranych monet: "+format(change)+" OTC",18f,pale,card)
+            text("Przewidywane saldo po płatności: "+(remaining?.let{format(it)+" OTC"}?:"nieznane"),18f,pale,card)
+            text("Sprawdź odbiorcę, kwotę i wcześniej porównany kod. Płatność jest nieodwracalna. System poprosi o autoryzację podpisu.",18f,pale,sheet.body)
+            text("Anulowanie teraz nie tworzy podpisu płatności.",18f,Color.rgb(255,202,127),sheet.body,true)
+            button("Potwierdź i zapłać",target=sheet.footer){finish(true)}
+            button("Anuluj przed podpisem",true,sheet.footer){finish(false)}
+            sheet.dialog.setOnCancelListener{if(c.isActive)c.resume(false)}
+            showSheet(sheet)
+            c.invokeOnCancellation{runOnUiThread{sheet.dialog.dismiss()}}
+        }
+    }
+    private suspend fun askAmount(title:String,limit:ULong):ULong?=withContext(Dispatchers.Main) {
+        suspendCancellableCoroutine { c ->
+            val sheet=paymentSheet()
+            var raw="0"
+            fun finish(value:ULong?) {if(c.isActive)c.resume(value);sheet.dialog.dismiss()}
+            text(title,30f,Color.WHITE,sheet.body,true)
+            val display=text("0 OTC",36f,Color.WHITE,sheet.body,true,true)
+            text("Limit: "+format(limit)+" OTC",16f,pale,sheet.body,center=true)
+            val error=text("Podaj dodatnią kwotę.",16f,Color.rgb(255,202,127),sheet.body)
+            error.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+            val confirm=button("Potwierdź kwotę",target=sheet.footer){
+                val value=runCatching{parseAmount(raw.trimEnd(','))}.getOrNull()
+                if(value!=null&&value<=limit)finish(value)
             }
-            val dialog=AlertDialog.Builder(this@WalletActivity).setTitle(title).setView(value)
-                .setPositiveButton("OK",null)
-                .setNegativeButton("Anuluj"){_,_->if(c.isActive)c.resume(null)}
-                .setOnCancelListener{if(c.isActive)c.resume(null)}.create()
-            dialog.show()
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                try { val amount=parseAmount(value.text.toString());if(c.isActive)c.resume(amount);dialog.dismiss() }
-                catch(_:Exception){value.error="Podaj dodatnią kwotę do dwóch miejsc po przecinku"}
+            button("Anuluj",true,sheet.footer){finish(null)}
+            fun update() {
+                display.text=raw+" OTC"
+                val amount=runCatching{parseAmount(raw.trimEnd(','))}.getOrNull()
+                confirm.isEnabled=amount!=null&&amount<=limit
+                error.text=when { amount==null->"Podaj dodatnią kwotę.";amount>limit->"Kwota przekracza limit.";else->"" }
             }
-            c.invokeOnCancellation{runOnUiThread{dialog.dismiss()}}
+            fun append(key:String) {
+                when(key) {
+                    "⌫"->raw=raw.dropLast(1).ifEmpty{"0"}
+                    ",","."->if(!raw.contains(','))raw+=","
+                    else->{
+                        val decimal=raw.substringAfter(',',"")
+                        if(key.length==1&&key[0] in '0'..'9'&&
+                            ((!raw.contains(',')&&raw.length<16)||(raw.contains(',')&&decimal.length<2)))
+                            raw=if(raw=="0")key else raw+key
+                    }
+                }
+                update()
+            }
+            listOf(listOf("1","2","3"),listOf("4","5","6"),listOf("7","8","9"),listOf(",","0","⌫")).forEach { keys ->
+                val row=row(sheet.body)
+                keys.forEach { key->
+                    button(key,true,row,1f){append(key)}.apply {
+                        if(key=="⌫")contentDescription="Usuń ostatni znak" else if(key==",")contentDescription="Separator dziesiętny"
+                    }
+                }
+            }
+            sheet.dialog.setOnKeyListener { _,key,event ->
+                if(event.action!=android.view.KeyEvent.ACTION_DOWN)false
+                else if(key==android.view.KeyEvent.KEYCODE_DEL){append("⌫");true}
+                else {
+                    val char=event.unicodeChar.toChar()
+                    if(char in '0'..'9'||char==','||char=='.'){append(char.toString());true}else false
+                }
+            }
+            update()
+            sheet.dialog.setOnCancelListener{if(c.isActive)c.resume(null)}
+            showSheet(sheet)
+            c.invokeOnCancellation{runOnUiThread{sheet.dialog.dismiss()}}
         }
     }
     private suspend fun permissions():Boolean {
@@ -336,7 +992,27 @@ class WalletActivity:Activity() {
         val manager=getSystemService(ConnectivityManager::class.java)?:return false
         return manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true
     }
+    override fun onStart() {
+        super.onStart()
+        val manager=getSystemService(ConnectivityManager::class.java)?:return
+        val callback=object:ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network:Network,capabilities:NetworkCapabilities)=refreshConnectivity()
+            override fun onLost(network:Network)=refreshConnectivity()
+        }
+        runCatching { manager.registerDefaultNetworkCallback(callback) }.onSuccess { networkCallback=callback }
+        refreshConnectivity()
+    }
+    private fun refreshConnectivity() {
+        runOnUiThread {
+            if(runtime!=null && work?.isActive!=true && observedOnline!=online() &&
+                page in listOf(Page.HOME,Page.FUNDS,Page.SETTLEMENT))navigate(page)
+        }
+    }
     override fun onStop() {
+        networkCallback?.let { callback ->
+            runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+        }
+        networkCallback=null
         // Foreground-only discovery; a system credential screen may interrupt a session.
         radio?.close();super.onStop()
     }

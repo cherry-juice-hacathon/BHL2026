@@ -41,7 +41,7 @@ class OnlineOperations(private val context:Context,private val runtime:WalletRun
         val ticket=wallet.beginOnlineSigning(intent.id)
         try {
             val amount=wallet.listCoins().single{it.coin.coinId==intent.coinId}.coin.output.amount
-            val label=(if(intent.kind==OnlineKind.REDEEM)"Wykup " else "Odświeżenie ")+PaymentEngine.formatAmount(amount)+" OTC-TEST"
+            val label=(if(intent.kind==OnlineKind.REDEEM)"Wykup " else "Odświeżenie ")+PaymentEngine.formatAmount(amount)+" OTC"
             val result=withContext(Dispatchers.Main) {
                 suspendCancellableCoroutine<CoinSignResult> { c ->
                     val signer=CoinSigner(manager)

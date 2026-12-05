@@ -17,3 +17,13 @@ Native PNG exports (1×) of all 13 top-level Penpot boards. These are design ref
 - [10-wplac](screens/10-wplac.png)
 - [11-wyplac](screens/11-wyplac.png)
 - [12-zarzadzaj-srodkami](screens/12-zarzadzaj-srodkami.png)
+
+## Implemented Android design contract (PR #19)
+
+The PNG exports above are original inspiration, not the current screen implementation. For the Android MVP the authoritative typography is the device's system sans-serif (typically Roboto), with native text scaling. Palette: navy #14234B, blue #354EDB, ink #121B32, background #F1F4FA; common card radius 28dp, action radius 22dp, fields 20dp, minimum action height 56dp. The history screen includes actual payment/issuer journal entries and a separate coin-state section. All displayed amounts use the neutral OTC denomination (not PLN). The launcher and wallet UI use UnplugPay without demo/test badges. The wire currency and network separation remain unchanged. Dedicated amount, token and confirmation sheets use scrollable content and fixed bottom actions. Pending receive recovery is tied to a known transfer, while ACK-only retry belongs to accepted history. Online actions are disabled when connectivity is unavailable. The Penpot source and PNG exports have not been overwritten; their original Inter Tight/PLN labels are superseded by this implementation contract.
+
+### Hardware compatibility screen
+
+Automatically run the real local single-use key check and show only a progress state, then “Telefon zgodny” with Continue or “Telefon niezgodny” with Retry. A missing secure lock offers the system lock setup action. No profile selector, hardware flags, experimental consent or diagnostics actions are exposed in onboarding, settings or error views. StrongBox is preferred automatically; TEE must pass independently, and registration also checks the authenticated issuer policy. Original mockups are reference material.
+
+When a local authenticated key-exhaustion test succeeds but the usage-limit attestation field is missing, display “Telefon zgodny” with a concise note that the issuer will check qualification at activation. A system PIN/biometric prompt authorizes the disposable test only. Cancellation is a retry state, not an incompatible result. If the issuer requires the missing attestation field, activation fails with the explicit issuer message. No profile selectors or diagnostics are reintroduced.
