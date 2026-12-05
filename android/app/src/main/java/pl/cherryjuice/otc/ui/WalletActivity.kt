@@ -57,7 +57,7 @@ class WalletActivity:Activity() {
     private val amber=Color.rgb(163,91,16)
     private val darkCard=Color.rgb(34,49,89)
     private var light=false
-    private val foreground get()=if(light)ink else Color.WHITE
+    private val uiTextColor get()=if(light)ink else Color.WHITE
     private val muted get()=if(light)Color.rgb(71,85,105) else pale
     private enum class Step { WELCOME, HARDWARE, PROFILE, SECURITY, ISSUER }
     private enum class Page { HOME, PAYMENTS, HISTORY, FUNDS, SETTLEMENT, SETTINGS }
@@ -143,7 +143,7 @@ class WalletActivity:Activity() {
         }
         shell.requestApplyInsets()
     }
-    private fun text(value:String,size:Float=18f,color:Int=foreground,target:LinearLayout=root,
+    private fun text(value:String,size:Float=18f,color:Int=uiTextColor,target:LinearLayout=root,
                      bold:Boolean=false,center:Boolean=false):TextView=TextView(this).apply {
         text=value;textSize=size;setTextColor(color)
         typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
@@ -167,7 +167,7 @@ class WalletActivity:Activity() {
     private fun input(label:String,value:String,kind:Int=InputType.TYPE_CLASS_TEXT,changed:(String)->Unit):EditText {
         text(label,16f,muted,bold=true)
         return EditText(this).apply {
-            hint=label;inputType=kind;setTextColor(foreground);setHintTextColor(muted);setSingleLine(true)
+            hint=label;inputType=kind;setTextColor(uiTextColor);setHintTextColor(muted);setSingleLine(true)
             textSize=18f;background=rounded(if(light)Color.WHITE else darkCard,20,
                 if(light)Color.rgb(203,213,225) else Color.rgb(92,112,164))
             setPadding(dp(16),dp(12),dp(16),dp(12));minimumHeight=dp(56)
@@ -237,8 +237,7 @@ class WalletActivity:Activity() {
             val pending=wallet.wallet.pendingDeliveries()
             val pendingAmount=runCatching {
                 ProtocolSchema.checkedSum(pending.map {
-                    val tx=ProtocolSchema.decode(ProtocolSchema.Type.TRANSACTION,it.transaction.copy())
-                    tx[0].dict()[7].array().first().dict()[0].uintValue()
+                    tx(it.transaction.copy()).body.outputs.first().amount
                 })
             }.getOrNull()
             Snapshot(wallet.wallet.balance(),wallet.wallet.listCoins(),pending,
@@ -499,7 +498,7 @@ class WalletActivity:Activity() {
         text((if(value)"✓  " else "—  ")+label,18f,if(value)green else amber,target)
     }
     private fun checkBox(label:String,checked:Boolean,changed:(Boolean)->Unit):CheckBox=CheckBox(this).apply {
-        text=label;textSize=18f;setTextColor(foreground)
+        text=label;textSize=18f;setTextColor(uiTextColor)
         buttonTintList=ColorStateList.valueOf(blue);isChecked=checked
         minimumHeight=dp(48);setOnCheckedChangeListener { _,v->changed(v) }
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
