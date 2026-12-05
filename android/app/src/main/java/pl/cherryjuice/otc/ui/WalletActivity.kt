@@ -392,7 +392,7 @@ class WalletActivity:Activity() {
         }
             }
             Page.HISTORY -> {
-                heading("Historia","Płatności między telefonami")
+                heading("Historia","Płatności i operacje emitenta")
                 text("Daty są lokalnym czasem zapisu, nie dowodem czasu transakcji.",14f,pale)
                 val filters=row()
                 val results=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
@@ -411,23 +411,24 @@ class WalletActivity:Activity() {
                     detachControls(results)
                     results.removeAllViews()
                     val matches=snapshot.history.filter { rec ->
-                        (direction==0||direction==1&&rec.incoming||direction==2&&!rec.incoming) &&
+                        (direction==0||direction==1&&rec.incoming||direction==2&&!rec.incoming&&rec.kind!="REFRESH") &&
                             (query.isBlank()||rec.txId.hex().contains(query,true)||rec.peer.contains(query,true)||
-                                format(rec.amount).contains(query,true)||historyState(rec.state).contains(query,true))
+                                format(rec.amount).contains(query,true)||historyState(rec.state).contains(query,true)||historyKind(rec.kind).contains(query,true))
                     }
                     if(matches.isEmpty())text("Brak pasujących płatności",18f,pale,results)
                     matches.take(100).forEach { rec ->
                         val card=panel(results)
-                        val directionLabel=if(rec.incoming)"Wpływ" else "Wydatek"
-                        text(directionLabel+" · Płatność offline",18f,pale,card,true)
-                        val signedOrReceived=rec.incoming||rec.state in setOf("DELIVERED","SIGNED_PENDING")
-                        text((if(rec.incoming)"+" else if(signedOrReceived)"−" else "")+format(rec.amount)+" OTC-TEST",24f,target=card,bold=true)
+                        val directionLabel=if(rec.kind=="REFRESH")"Bez zmiany wartości" else if(rec.incoming)"Wpływ" else "Wydatek"
+                        text(directionLabel+" · "+historyKind(rec.kind),18f,pale,card,true)
+                        val signedOrReceived=rec.incoming||rec.state in setOf("DELIVERED","SIGNED_PENDING","SETTLED")
+                        val prefix=if(rec.kind=="REFRESH")"" else if(rec.incoming)"+" else if(signedOrReceived)"−" else ""
+                        text(prefix+format(rec.amount)+" OTC-TEST",24f,target=card,bold=true)
                         if(!signedOrReceived)text("Kwota zlecenia, nie potwierdzony wydatek.",14f,pale,card)
                         text(historyState(rec.state),18f,pale,card)
-                        text("Transfer "+rec.txId.hex().take(12)+" · Portfel "+rec.peer.take(12),14f,pale,card)
+                        text("ID "+rec.txId.hex().take(12)+" · "+(if(rec.kind=="PAYMENT")"Portfel " else "")+rec.peer.take(12),14f,pale,card)
                         text(rec.recordedAt?.let{DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(it))}
                             ?:"Data zapisu nieznana (starszy rekord)",14f,pale,card)
-                        if(rec.incoming)button("Wyślij ponownie potwierdzenie",true,card) {
+                        if(rec.incoming&&rec.kind=="PAYMENT")button("Wyślij ponownie potwierdzenie",true,card) {
                             launchAction("Odtwarzanie potwierdzenia…") {
                                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                                 useRadio(true){session->outcome(engine.receiveResume(session,rec.txId))}
@@ -550,8 +551,16 @@ class WalletActivity:Activity() {
                                 val age:ULong?,val blocked:Boolean,val walletId:String,val pendingAmount:ULong?,val proofCount:Int?,
                                 val incoming:List<WalletRepository.IncomingRecovery>,
                                 val history:List<WalletRepository.PaymentHistoryRow>,val policy:ProofPolicy)
+    private fun historyKind(value:String)=when(value) {
+        "ISSUE"->"Zasilenie testowe"
+        "REDEEM"->"Wykup"
+        "REFRESH"->"Odświeżenie"
+        else->"Płatność offline"
+    }
     private fun historyState(value:String)=when(value) {
-        "ACCEPTED"->"Odebrano"
+        "ACCEPTED"->"Zapisano"
+        "SETTLED"->"Rozliczono"
+        "BLOCKED"->"Zablokowano"
         "DELIVERED"->"Dostarczono"
         "SIGNED_PENDING"->"Podpisano · oczekuje na dostarczenie"
         "PREPARED"->"Przygotowano"
