@@ -19,5 +19,30 @@ Each test uses a disposable, uniquely named key and deletes it afterward; no fal
 The certificate chain and challenge are exported for independent analysis, not validated.
 Local KeyInfo and flags are not proof that usageCountLimit is hardware-enforced.
 Do not publish diagnostic reports without reviewing device/certificate metadata.
-Restart, rollback/keyblob restoration, trusted attestation verification, BLE, wallet and issuer are not implemented.
+The diagnostic activity is unchanged. The separate crypto core now provides trusted attestation verification; restart/rollback/keyblob restoration, transport, wallet and issuer integration remain unimplemented.
 No INTERNET permission; the system's attestation provisioning may independently require connectivity.
+
+
+## Crypto core (experimental)
+
+The separate packages `pl.cherryjuice.otc.crypto` and `pl.cherryjuice.otc.attestation` implement the foundation of Z3/Z10 in mechanism.md v0.2. The debug activity still tests disposable unauthenticated keys, not wallet keys.
+
+- `KeystoreManager.generateCoinKey(challenge, profile)`: explicit StrongBox or TEE; single use, per-use biometric/device credential, attestation including device properties. Verification against a locally provided policy is mandatory before returning the key. No software fallback.
+- `generateWalletKey()` and `signWalletMessage()`: separate persistent identity key; caller persists the returned alias exactly once during registration.
+- `CoinSigner.signSpend(activity, alias, txId, coinId, amountAndRecipient, callback)`: constructs the exact domain-separated CBOR spend message and invokes the system BiometricPrompt with CryptoObject. Caller must durably persist immutable intent and SIGNING before calling; persist the signature/outbox before sending. UNCERTAIN must never restore funds. LOST requires wallet handling. Redeem and refresh signing are not yet exposed.
+- `Ecdsa`: SHA-256, strict P-256 SPKI and DER ECDSA, low-S normalization/verification.
+- `AttestationVerifier`: pinned leaf-to-root chain, challenge, hardware usage limit, model/patch/verified boot, revocations and new/historical checks. New keys use PKIX with bounded clock skew; historical mode is a deliberately restricted date-free signature/path check, not general PKIX. Chains with unsupported constraints or signature algorithms are rejected. Only full chains including the pinned root are currently accepted.
+
+### Integration boundary
+
+Construct AttestationPolicy only after authenticating the issuer trust package; do not use roots/allowlists supplied by the payment peer. Trust-package signature/CBOR decoding, monotonic persistence, wallet certification, KeyBinding and DAG verification are separate work. There is no bundled production trust policy. Experimental devices must be explicitly permitted and remain labelled experimental. Patch floors and qualification status are local inputs pending agreement on the signed trust-policy schema. The caller chooses TEE explicitly only if policy permits; no implicit downgrade. The receiver checks the remote proof against the independently derived challenge, never the challenge from the proof alone.
+
+### Tests
+
+From android/ with JDK 17, SDK 35 and Gradle 8.9:
+```sh
+gradle :app:testDebugUnitTest :app:assembleDebug
+```
+JVM tests use synthetic roots and certificates for parser and policy tests, and generated software keys only for signature verification. They are not proof of hardware enforcement.
+
+Before accepting a real device profile, test §6.1 on physical hardware with a separately verified pinned root and explicit experimental allowlist: at least 50 offline key generations, system PIN/biometric and cancellation, two distinct signing attempts, concurrent attempts, reboot after spend, authorized app-state/keyblob restore, and record results per model/profile. Never run diagnostic signing with a real coin key. No real funds; do not label a profile qualified until these tests pass.

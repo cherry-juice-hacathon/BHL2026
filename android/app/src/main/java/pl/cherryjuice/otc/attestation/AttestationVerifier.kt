@@ -65,7 +65,7 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
         require(patch >= policy.minOsPatch)
         if (policy.minVendorPatch > 0) require(integer(hardware, 718) >= policy.minVendorPatch)
         if (policy.minBootPatch > 0) require(integer(hardware, 719) >= policy.minBootPatch)
-        return VerifiedAttestation(model, patch, policy.allowExperimental)
+        return VerifiedAttestation(model, patch, policy.isExperimental(model))
     }
 
     private fun validatePath(chain: List<X509Certificate>, root: X509Certificate,
@@ -79,6 +79,11 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
             "1.2.840.113549.1.1.13")
         chain.forEachIndexed { index, cert ->
             require(cert.sigAlgOID in allowedSignatures)
+            when (val key = cert.publicKey) {
+                is java.security.interfaces.RSAPublicKey -> require(key.modulus.bitLength() >= 2048)
+                is java.security.interfaces.ECPublicKey -> require(key.params.order.bitLength() >= 256)
+                else -> throw IllegalArgumentException("Unsupported certificate key")
+            }
             require(cert.criticalExtensionOIDs.orEmpty().all { it in allowedCritical })
             require(unsupportedConstraints.none { cert.getExtensionValue(it) != null })
             if (index > 0) {

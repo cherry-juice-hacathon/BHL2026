@@ -38,6 +38,8 @@ class AttestationPolicy(
         require(clockSkewMillis in 0..86_400_000L && maxCertificates in 1..32)
     }
 
+    internal fun isExperimental(identity: ModelProfile): Boolean = models[identity]?.qualified != true
+
     fun permits(identity: ModelProfile, age: ProofAge): Boolean {
         val rule = models[identity] ?: return false
         return identity !in revokedModels && (rule.qualified || allowExperimental) &&

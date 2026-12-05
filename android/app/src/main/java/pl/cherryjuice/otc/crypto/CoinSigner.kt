@@ -20,11 +20,11 @@ sealed interface CoinSignResult {
  * Caller must never restore the input solely from this callback or retry a different message.
  */
 class CoinSigner(private val keys: KeystoreManager) {
-    fun signSpend(activity: Activity, alias: String, canonicalSpendMessage: ByteArray,
+    fun signSpend(activity: Activity, alias: String, txId: ByteArray, coinId: ByteArray,
                   amountAndRecipient: String, callback: (CoinSignResult) -> Unit): CancellationSignal {
         require(Looper.myLooper() == Looper.getMainLooper())
         require(amountAndRecipient.isNotBlank())
-        val message = canonicalSpendMessage.copyOf()
+        val message = SpendMessage.encode(txId, coinId)
         val cancellation = CancellationSignal()
         val completed = AtomicBoolean(false)
         fun finish(result: CoinSignResult) {

@@ -15,7 +15,7 @@ data class WalletKey(val alias: String, val spki: ByteArray)
 
 /** No private key leaves AndroidKeyStore. A profile is selected explicitly; no silent fallback. */
 class KeystoreManager(context: Context, private val verifier: AttestationVerifier) {
-    private val keyguard = context.getSystemService(KeyguardManager::class.java)
+    private val keyguard = requireNotNull(context.getSystemService(KeyguardManager::class.java))
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     fun generateCoinKey(challenge: ByteArray, profile: HardwareProfile): CoinKey {
