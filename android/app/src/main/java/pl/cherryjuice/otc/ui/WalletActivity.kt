@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.content.res.ColorStateList
 import android.provider.Settings
 import android.text.TextWatcher
@@ -27,11 +28,7 @@ import pl.cherryjuice.otc.attestation.HardwareProfile
 import pl.cherryjuice.otc.debug.MainActivity
 import pl.cherryjuice.otc.issuer.*
 import pl.cherryjuice.otc.payment.*
-import pl.cherryjuice.otc.protocol.Bytes
-import pl.cherryjuice.otc.protocol.ProtocolSchema
-import pl.cherryjuice.otc.protocol.dict
-import pl.cherryjuice.otc.protocol.array
-import pl.cherryjuice.otc.protocol.uintValue
+import pl.cherryjuice.otc.protocol.*
 import pl.cherryjuice.otc.transport.*
 import pl.cherryjuice.otc.wallet.*
 import kotlin.coroutines.resume
@@ -62,7 +59,6 @@ class WalletActivity:Activity() {
     private var light=false
     private val foreground get()=if(light)ink else Color.WHITE
     private val muted get()=if(light)Color.rgb(71,85,105) else pale
-    private val accent get()=if(light)blue else Color.WHITE
     private enum class Step { WELCOME, HARDWARE, PROFILE, SECURITY, ISSUER }
     private enum class Page { HOME, PAYMENTS, HISTORY, FUNDS, SETTLEMENT, SETTINGS }
     private var page=Page.HOME
@@ -103,7 +99,7 @@ class WalletActivity:Activity() {
             try {
                 runtime=withContext(Dispatchers.IO){setup.open()}
                 render()
-            } catch(e:Exception) {
+            } catch(e:CancellationException){throw e} catch(e:Exception) {
                 status.text="Nie można otworzyć portfela: "+safeError(e)
                 button("Diagnostyka sprzętu"){diagnostics()}
             }
@@ -131,7 +127,8 @@ class WalletActivity:Activity() {
         }
         shell=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            setBackgroundColor(if(light)lightBg else navy)
+            background=if(light)rounded(lightBg,0) else GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.rgb(17,27,64),navy,Color.rgb(38,59,133)))
         }
         val scroll=ScrollView(this).apply {isFillViewport=true;addView(root)}
         shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
@@ -188,9 +185,16 @@ class WalletActivity:Activity() {
         text=label;isAllCaps=false;textSize=18f;minimumHeight=dp(56);minHeight=dp(56)
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         backgroundTintList=null;stateListAnimator=null
-        background=rounded(if(secondary)if(light)Color.WHITE else darkCard else blue,22)
-        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),
-            intArrayOf(if(light)Color.rgb(100,116,139) else pale,if(secondary&&light)ink else Color.WHITE)))
+        val whiteAction=secondary&&(light||weight>0f&&label=="Odbierz")
+        val enabledBg=if(whiteAction)Color.WHITE else if(secondary)darkCard else blue
+        val enabledFg=if(whiteAction)ink else Color.WHITE
+        background=StateListDrawable().apply {
+            addState(intArrayOf(-android.R.attr.state_enabled),rounded(if(light)Color.rgb(226,232,240) else Color.rgb(44,57,91),22))
+            addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(38,59,160),22))
+            addState(intArrayOf(),rounded(enabledBg,22,if(secondary&&!whiteAction)Color.rgb(96,116,170) else null))
+        }
+        setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
+            intArrayOf(if(light)Color.rgb(71,85,105) else pale,Color.WHITE,enabledFg)))
         setPadding(dp(12),dp(10),dp(12),dp(10));setOnClickListener{action()}
         target.addView(this,LinearLayout.LayoutParams(if(weight>0f)0 else -1,-2,weight).apply {
             topMargin=dp(8);bottomMargin=dp(4);if(weight>0f){leftMargin=dp(3);rightMargin=dp(3)}
@@ -260,7 +264,7 @@ class WalletActivity:Activity() {
         screen()
         text("UnplugPay",26f,bold=true)
         text("Portfel testowy · "+(c?.pseudonym?:"Portfel"),16f,pale)
-        status=text(message.ifBlank { " " },18f,
+        status=text(message.ifBlank { "Gotowy do operacji" },18f,
             if(message.startsWith("Operacja niepotwierdzona"))Color.rgb(255,195,166) else pale)
         if(snapshot.blocked) {
             val card=panel()
@@ -274,8 +278,8 @@ class WalletActivity:Activity() {
             launchAction("Wyszukiwanie odbiorcy…") {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(false) { session ->
-                    outcome(engine.pay(this@WalletActivity,session){amount,name ->
-                        ask("Potwierdź płatność","Odbiorca: "+name+"\nKwota: "+format(amount)+" OTC-TEST\n\nPłatność jest nieodwracalna. Następnie potwierdzisz podpis systemowym PIN-em lub biometrią.")
+                    outcome(engine.payWithDetails(this@WalletActivity,session){amount,name,change ->
+                        ask("Potwierdź płatność","Odbiorca: "+name+"\nKwota: "+format(amount)+" OTC-TEST\nReszta z wybranych monet: "+format(change)+" OTC-TEST\n\nPłatność jest nieodwracalna. Następnie potwierdzisz podpis systemowym PIN-em lub biometrią.","Potwierdź i zapłać")
                     })
                 }
             }
@@ -284,6 +288,7 @@ class WalletActivity:Activity() {
             page=Page.PAYMENTS
             launchAction("Odbieranie…") {
                 val amount=askAmount("Kwota do odebrania")?:return@launchAction "Anulowano"
+                status.text="Oczekiwanie na płatnika · "+format(amount)+" OTC-TEST"
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(true){ session->outcome(engine.receive(session,amount)) }
             }
@@ -666,13 +671,15 @@ class WalletActivity:Activity() {
     }
     private fun launchAction(label:String,action:suspend ()->String) {
         if(work?.isActive==true)return
+        val previousButtons=buttons.associateWith{it.isEnabled}
         buttons.forEach { it.isEnabled=false };status.text=label
         work=scope.launch {
             val message=try { action() } catch(e:CancellationException){throw e}
                 catch(e:Exception) { "Operacja niepotwierdzona: "+safeError(e) }
             finally { radio?.close();radio=null }
-            try { render(message) } catch(e:Exception) {
-                status.text="Błąd odczytu: "+safeError(e);buttons.forEach{it.isEnabled=true}
+            try { render(message) } catch(e:CancellationException){throw e} catch(e:Exception) {
+                status.text="Błąd odczytu: "+safeError(e)
+                previousButtons.forEach { (button,enabled)->if(button in buttons)button.isEnabled=enabled }
             }
         }
     }
@@ -681,18 +688,18 @@ class WalletActivity:Activity() {
         val adapter=NearbyTransport(this);radio=adapter
         try {
             val session=if(receiver)adapter.advertise() else adapter.discover()
-            val ok=ask("Porównaj kod na obu telefonach",session.authToken+"\n\nPotwierdź wyłącznie, jeśli kod jest identyczny na obu ekranach.")
+            val ok=ask("Porównaj kod na obu telefonach",session.authToken+"\n\nPotwierdź wyłącznie, jeśli kod jest identyczny na obu ekranach.","Kody identyczne","Kody różne")
             session.accept(ok)
             if(!ok)return "Odrzucono połączenie przed podpisem"
             status.text="Uwierzytelnianie i weryfikacja płatności…"
             return action(session)
         } finally { adapter.close();radio=null }
     }
-    private suspend fun ask(title:String,message:String):Boolean=withContext(Dispatchers.Main) {
+    private suspend fun ask(title:String,message:String,positive:String="Potwierdź",negative:String="Anuluj"):Boolean=withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { c ->
             val dialog=AlertDialog.Builder(this@WalletActivity).setTitle(title).setMessage(message)
-                .setPositiveButton("Potwierdź"){_,_->if(c.isActive)c.resume(true)}
-                .setNegativeButton("Anuluj"){_,_->if(c.isActive)c.resume(false)}
+                .setPositiveButton(positive){_,_->if(c.isActive)c.resume(true)}
+                .setNegativeButton(negative){_,_->if(c.isActive)c.resume(false)}
                 .setOnCancelListener{if(c.isActive)c.resume(false)}.create()
             dialog.show()
             c.invokeOnCancellation { runOnUiThread { dialog.dismiss() } }
