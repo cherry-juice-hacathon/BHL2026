@@ -32,6 +32,7 @@ import android.view.View
 import android.widget.*
 import kotlinx.coroutines.*
 import pl.cherryjuice.otc.attestation.HardwareProfile
+import pl.cherryjuice.otc.attestation.UsageLimitEvidence
 import pl.cherryjuice.otc.issuer.*
 import pl.cherryjuice.otc.payment.*
 import pl.cherryjuice.otc.protocol.*
@@ -603,9 +604,9 @@ class WalletActivity:Activity() {
         minimumHeight=dp(48);setOnCheckedChangeListener { _,v->changed(v) }
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
     }
-    private suspend fun strongestProfile():HardwareProfile? {
+    private suspend fun strongestProfile():LocalCompatibility? {
         val preflight=ActivationPreflight(secure())
-        return withContext(Dispatchers.IO){preflight.selectStrongest()}
+        return preflight.selectStrongest { preflight.probe(this,it) }
     }
     private fun renderSetup(c:SetupConfig?,message:String) {
         if(c!=null) {
@@ -678,15 +679,27 @@ class WalletActivity:Activity() {
                 } else {
                     hardwareCheck?.cancel()
                     hardwareCheck=scope.launch {
-                        val chosen=strongestProfile()
+                        val chosen=try {
+                            strongestProfile()
+                        } catch(e:ProbeInterrupted) {
+                            ensureActive()
+                            spinner.visibility=View.GONE
+                            result.text="Sprawdzenie przerwane"
+                            status.text="Potwierdź test zabezpieczeń, aby sprawdzić telefon."
+                            retry.visibility=View.VISIBLE
+                            return@launch
+                        }
                         ensureActive()
                         if(step!=Step.HARDWARE)return@launch
-                        profileChoice=chosen
+                        profileChoice=chosen?.profile
                         spinner.visibility=View.GONE
                         result.text=if(chosen!=null)"Telefon zgodny" else "Telefon niezgodny"
                         result.setTextColor(if(chosen!=null)green else amber)
-                        if(chosen!=null)next.visibility=View.VISIBLE
-                        else retry.visibility=View.VISIBLE
+                        if(chosen!=null) {
+                            if(chosen.limit==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
+                                status.text="Lokalny test przeszedł. Zgodność z wymaganiami emitenta sprawdzimy przy aktywacji."
+                            next.visibility=View.VISIBLE
+                        } else retry.visibility=View.VISIBLE
                     }
                 }
             }
@@ -730,7 +743,8 @@ class WalletActivity:Activity() {
                         require(online()){"Połącz się z Internetem"}
                         require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
                         status.text="Sprawdzanie zgodności telefonu…"
-                        val profile=profileChoice?:strongestProfile()?:error("Telefon niezgodny")
+                        val profile=profileChoice?:try { strongestProfile()?.profile?:error("Telefon niezgodny") }
+                            catch(_:ProbeInterrupted){return@launchAction "Sprawdzenie telefonu przerwane. Spróbuj ponownie."}
                         profileChoice=profile
                         val net=draftNetwork.trim();require(net.matches(Regex("[0-9a-fA-F]{64}"))){"Niepoprawny network_id"}
                         val patch=draftPatch.trim();require(patch.matches(Regex("[0-9]{6}"))&&patch.takeLast(2).toInt() in 1..12){"Podaj poprawki w formacie RRRRMM"}
