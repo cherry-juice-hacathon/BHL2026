@@ -14,6 +14,7 @@ import pl.cherryjuice.otc.protocol.*
 import pl.cherryjuice.otc.wallet.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 
 /** One explicit demo wallet. Configuration is not inferred from a peer or HTTP response. */
 data class SetupConfig(val url:String,val networkId:Bytes,val issuerSpki:Bytes,val pseudonym:String,
@@ -58,7 +59,7 @@ class LocalSetup(context:Context) {
         } catch(e:Exception) { runtime.close();throw e }
     }
     /** Provisional endpoint contract: exact fields are documented in android/issuer-contract.md. */
-    suspend fun register():WalletRuntime=withContext(Dispatchers.IO) {
+    suspend fun register(checkLocal: suspend (HardwareProfile)->Boolean):WalletRuntime=withContext(Dispatchers.IO) {
         open()?.let { return@withContext it }
         val c=requireNotNull(config());val client=IssuerHttpClient(c.url)
         val alias=prefs.getString("alias",null)?:keys.generate().alias.also {
@@ -83,17 +84,24 @@ class LocalSetup(context:Context) {
         val manager=KeystoreManager(app,AttestationVerifier(verified.snapshot.attestationPolicy))
         val failures=linkedMapOf<HardwareProfile,String>()
         var missingLimit=false
-        val selected=HardwareProfile.strongestPassing { profile ->
+        var selected:HardwareProfile?=null
+        for(profile in listOf(HardwareProfile.STRONGBOX,HardwareProfile.TEE)) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             try {
                 val disposable=manager.generateCoinKey(ProtocolIds.nonce().copy(),profile)
                 // Never published, funded or signed with.
                 KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(disposable.alias) }
+                if(!checkLocal(profile)) {
+                    failures[profile]="LOCAL_TEST_FAILED"
+                    continue
+                }
+                selected=profile
+                break
             } catch(e:Exception) {
                 if(e is java.util.concurrent.CancellationException)throw e
                 if(e is UsageLimitException && e.evidence==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
                     missingLimit=true
                 failures[profile]=if(e is UsageLimitException)e.evidence.name else e.javaClass.simpleName
-                throw e
             }
         }
         check(prefs.edit().putString("issuer_profile_check",failures.entries.joinToString(";"){it.key.name+":"+it.value}).commit())
