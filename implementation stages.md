@@ -29,10 +29,10 @@ The tracker describes code present in this revision, including the current PR. *
 | B0. NestJS | Partial | Health endpoint | CI, deployment configuration |
 | B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Execute tests and Android interoperability |
 | B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Hardware fixtures, deployment, tests, interoperability |
-| B3. Settlement | Not started | — | DAG evidence, conflict ledger, quarantine, redeem/refresh, upload |
+| B3. Settlement | Partial | Historical graph verification, durable bounded chunk upload, atomic spend/conflict registration, descendant quarantine, redeem/refresh and signed results | Run tests, dispute status in response, independent evidence fixtures, historical qualification archive |
 | B4. Dashboard API and demo | Not started | — | Admin API, audit view, isolated MOCK, CI |
 
-**Next backend stage:** B3 — settlement.
+**Next backend stage:** B4 — administration, isolated MOCK and CI.
 
 ## Specification tasks (all project components)
 
@@ -48,14 +48,14 @@ The tracker describes code present in this revision, including the current PR. *
 | Z8 | P0 | Nearby transport | Not started | — | Local transport and authenticated session |
 | Z9 | P0 | Durable state, retransmission, failures | Partial | SQLite journal, input states, reservations, inbox/outbox, restart recovery, short resume lookup | Full replay from missing preparation, fault-injection tests, signed recovery/export |
 | Z10 | P0 | User authentication | Partial | CoinSigner CryptoObject and durable SIGNING state | Connect signer to journal; physical auth/cancellation tests |
-| Z11 | P1 | Settlement/conflict detection | Partial | Local signed conflict records/quarantine | Server settlement and conflict evidence, upload/reporting |
+| Z11 | P1 | Settlement/conflict detection | Partial | Local conflict records; issuer graph validation, durable reports, spend/conflict ledger and descendant quarantine | Tests, dispute response and historical evidence qualification archive |
 | Z12 | P1 | Trust package/TRUST_SYNC | Partial | Wire schemas, signed issuer trust/policy publication | Android interoperability, propagation and administrative revocation |
-| Z13 | P1 | Redeem and refresh | Partial | Wire schemas and identifiers | Signing, durable request flow, ledger, retry and mint import |
+| Z13 | P1 | Redeem and refresh | Partial | Wire schemas and identifiers, issuer idempotent redeem/REFRESH ledger and signed results | Android interoperability, test execution and dispute handling |
 | Z14 | P1 | Issuer dashboard | Not started | — | Issuer audit view and conflict workflow |
 | Z15 | P1 | Separate MOCK network | Not started | — | Isolated test network with demonstrable conflicting spends; synthetic test keys do not count |
 | Z16 | P1 | Wallet interface | Not started | Diagnostic UI only | User-facing payment screens |
 
-Backend: NestJS, health, protocol and crypto foundation; issuer registration and issuance code present; settlement/dashboard pending. P2 items remain in §21.1; track them here when work begins.
+Backend: NestJS, health, protocol and crypto foundation; issuer registration, issuance and settlement code present; admin/dashboard and verification pending. P2 items remain in §21.1; track them here when work begins.
 
 ## Verification and blockers
 

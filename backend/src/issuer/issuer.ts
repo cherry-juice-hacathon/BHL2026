@@ -16,7 +16,7 @@ export class Issuer{
  }
  registered(cert:Cbor,active=true){const w=this.walletCert(cert),row=this.db.get('SELECT * FROM wallets WHERE id=?',w);check(row&&bytes(row.cert).equals(encode(cert))&&(!active||!row.revoked),'Wallet not active');return w;}
  trust(){return bytes(this.db.get('SELECT package FROM trust ORDER BY version DESC LIMIT 1').package);}
- policy(){const p=this.cfg.policy;return rec(p,sign(this.cfg.key,domain('OTC/POLICY-SIGN/v1',id(names.policy,p))));}
+ policy(){const p=this.cfg.policy,h=id(names.policy,p),k=h.toString('hex');const old=this.db.get('SELECT body FROM policies WHERE id=?',k);if(old)return decode(bytes(old.body));const signed=rec(p,sign(this.cfg.key,domain('OTC/POLICY-SIGN/v1',h)));this.db.run('INSERT INTO policies VALUES(?,?)',k,encode(signed));return signed;}
  publishTrust(){
  const version=(this.db.get('SELECT MAX(version) AS v FROM trust').v??0)+1;
  const sorted=(a:Cbor[])=>a.sort((x,y)=>Buffer.compare(encode(x),encode(y)));
@@ -43,7 +43,7 @@ export class Issuer{
  return this.db.tx(()=>{const w=this.registered(cert);check(hex(wallet)===w);const old=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);if(old){check(old.amount===a.toString()&&(old.result||old.expires>=now()));return rec(bin(request),bytes(old.challenge));}
  check(this.db.get('SELECT COUNT(*) AS n FROM mint_requests WHERE wallet=? AND result IS NULL AND expires>=?',w,now()).n<32);const c=nonce();this.db.run('INSERT INTO mint_requests(wallet,request,amount,challenge,expires) VALUES(?,?,?,?,?)',w,rid,a.toString(),c,now()+300);return rec(bin(request),c);});}
  output(out:Cbor,bundle:Cbor,fresh:boolean,challenge?:Buffer):Hardware{
- validate('output',out);validate('bundle',bundle);const pid=hex(at(out,2)),wid=hex(at(out,3)),spki=bin(at(out,1),1,512);
+ validate('output',out);const pid=hex(at(out,2)),wid=hex(at(out,3)),spki=bin(at(out,1),1,512);
  const proof=dict(at(bundle,3)).get(pid)!;validate('proof',proof);check(id(names.proof,proof).toString('hex')===pid&&bin(at(proof,0),1,512).equals(spki));const binding=dict(at(bundle,5)).get(pid)!;validate('binding',binding);const b=at(binding,0);
  const cert=dict(at(bundle,6)).get(wid)!;check(this.walletCert(cert)===wid);
  check(bin(at(b,1)).equals(this.network)&&bin(at(b,2),1,512).equals(spki)&&hex(at(b,3))===pid&&hex(at(b,4))===wid&&eq(at(b,5),at(proof,2)));
