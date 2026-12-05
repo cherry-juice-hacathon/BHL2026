@@ -1,0 +1,14 @@
+*
+!package.json
+!package-lock.json
+!src/
+!src/**
+!test/
+!test/**
+!tsconfig*.json
+!nest-cli.json
+!jest.config.*
+!jest.*.json
+**/*.pem
+**/*.key
+**/.env*
