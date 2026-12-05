@@ -32,7 +32,6 @@ import android.view.View
 import android.widget.*
 import kotlinx.coroutines.*
 import pl.cherryjuice.otc.attestation.HardwareProfile
-import pl.cherryjuice.otc.debug.MainActivity
 import pl.cherryjuice.otc.issuer.*
 import pl.cherryjuice.otc.payment.*
 import pl.cherryjuice.otc.protocol.*
@@ -41,7 +40,7 @@ import pl.cherryjuice.otc.wallet.*
 import kotlin.coroutines.resume
 
 /**
- * Functional Polish demo shell, separate from the hardware diagnostics screen.
+ * Functional Polish wallet UI.
  * No fake balance, mint, ACK or settlement success states.
  */
 class WalletActivity:Activity() {
@@ -75,7 +74,7 @@ class WalletActivity:Activity() {
     private lateinit var shell:LinearLayout
     private var step=Step.WELCOME
     private var profileChoice:HardwareProfile?=null
-    private var experimentalAccepted=false
+    private var hardwareCheck:Job?=null
     private var securityAccepted=false
     private var justRegistered=false
     private var returningFromSecurity=false
@@ -92,7 +91,6 @@ class WalletActivity:Activity() {
             step=Step.entries.firstOrNull{it.name==state.getString("step")}?:Step.WELCOME
             page=Page.entries.firstOrNull{it.name==state.getString("page")}?:Page.HOME
             profileChoice=HardwareProfile.entries.firstOrNull{it.name==state.getString("profile")}
-            experimentalAccepted=state.getBoolean("experimental")
             securityAccepted=state.getBoolean("security")
             draftName=state.getString("name","")
             draftUrl=state.getString("url","")
@@ -111,7 +109,7 @@ class WalletActivity:Activity() {
                 render()
             } catch(e:CancellationException){throw e} catch(e:Exception) {
                 status.text="Nie można otworzyć portfela: "+safeError(e)
-                button("Diagnostyka sprzętu"){diagnostics()}
+                button("Spróbuj ponownie"){recreate()}
             }
         }
     }
@@ -119,7 +117,7 @@ class WalletActivity:Activity() {
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("step",step.name);outState.putString("profile",profileChoice?.name);outState.putString("page",page.name)
-        outState.putBoolean("experimental",experimentalAccepted);outState.putBoolean("security",securityAccepted)
+        outState.putBoolean("security",securityAccepted)
         outState.putString("name",draftName);outState.putString("url",draftUrl)
         outState.putString("network",draftNetwork);outState.putString("issuer",draftIssuer)
         outState.putString("patch",draftPatch)
@@ -234,7 +232,6 @@ class WalletActivity:Activity() {
             }
         }
     }
-    private fun diagnostics() { startActivity(Intent(this,MainActivity::class.java)) }
     private fun safeError(e:Throwable):String=e.message?.take(160)?.replace(Regex("[\\r\\n]")," ")?:e.javaClass.simpleName
 
     private suspend fun render(message:String="") {
@@ -535,11 +532,9 @@ class WalletActivity:Activity() {
                 val card=panel()
                 text("Portfel "+snapshot.walletId,18f,target=card,bold=true)
                 text(if(snapshot.blocked)"Certyfikat: odwołany" else "Certyfikat: zarejestrowany, brak znanego odwołania",18f,pale,card)
-                text("Profil "+c?.profile?.name+" · eksperymentalny",18f,pale,card)
                 text("Pakiet zaufania v"+snapshot.version+" · "+trustAge(snapshot.age),18f,pale,card)
                 text(if(secure())"Blokada ekranu aktywna" else "Brak bezpiecznej blokady ekranu",18f,pale,card)
                 text("Wyłączenie blokady ekranu może trwale unieważnić klucze monet.",18f,Color.rgb(255,202,127),card)
-                button("Diagnostyka sprzętu",true){diagnostics()}
                 button("Wróć do portfela",true){navigate(Page.HOME)}
             }
         }
@@ -594,11 +589,11 @@ class WalletActivity:Activity() {
     }
 
     private fun secure()=getSystemService(KeyguardManager::class.java)?.isDeviceSecure==true
-    private fun strongBox()=packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
-    private fun singleUse()=packageManager.hasSystemFeature(PackageManager.FEATURE_KEYSTORE_SINGLE_USE_KEY)
-    private fun limitedUse()=packageManager.hasSystemFeature(PackageManager.FEATURE_KEYSTORE_LIMITED_USE_KEY)
-    private fun hardwareHint()=singleUse()||limitedUse()
-    private fun goStep(destination:Step) {step=destination;renderSetup(setup.config(),"")}
+    private fun goStep(destination:Step) {
+        hardwareCheck?.cancel();hardwareCheck=null
+        step=destination
+        renderSetup(setup.config(),"")
+    }
     private fun check(label:String,value:Boolean,target:LinearLayout=root) {
         text((if(value)"✓  " else "—  ")+label,18f,if(value)green else amber,target)
     }
@@ -609,8 +604,13 @@ class WalletActivity:Activity() {
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
     }
     private suspend fun requireActivation(profile:HardwareProfile) {
-        val preflight=ActivationPreflight(online(),secure(),singleUse(),limitedUse(),strongBox())
-        withContext(Dispatchers.IO){preflight.probe(profile)}
+        require(online()){"Połącz się z Internetem"}
+        require(secure()){"Ustaw bezpieczną blokadę ekranu"}
+        withContext(Dispatchers.IO){ActivationPreflight(true).probe(profile)}
+    }
+    private suspend fun strongestProfile():HardwareProfile? {
+        val preflight=ActivationPreflight(secure())
+        return withContext(Dispatchers.IO){preflight.selectStrongest()}
     }
     private fun renderSetup(c:SetupConfig?,message:String) {
         if(c!=null) {
@@ -620,7 +620,6 @@ class WalletActivity:Activity() {
             status=text(message.ifBlank{"Rejestracja wymaga połączenia z emitentem."},18f,muted)
             val card=panel()
             text(c.pseudonym,24f,target=card,bold=true)
-            text(c.profile.name+" · profil eksperymentalny",18f,muted,card)
             check("Bezpieczna blokada ekranu",secure(),card)
             check("Internet dostępny",online(),card)
             button("Zarejestruj / wznów rejestrację") {
@@ -631,7 +630,6 @@ class WalletActivity:Activity() {
             }
             button("Ustaw blokadę ekranu",true){openSecuritySettings()}
             button("Sprawdź ponownie",true){renderSetup(c,"")}
-            button("Diagnostyka sprzętu",true){diagnostics()}
             return
         }
         screen(step!=Step.WELCOME)
@@ -657,42 +655,43 @@ class WalletActivity:Activity() {
                 space(18,hero);space(16)
                 text("Jednorazowa rejestracja wymaga Internetu. Płatności później działają offline.",18f,pale)
                 button("Utwórz portfel"){goStep(Step.HARDWARE)}
-                text("OTC-TEST · prototyp eksperymentalny, bez prawdziwych pieniędzy",16f,pale,center=true)
-                button("Diagnostyka sprzętu",true){diagnostics()}
+                text("OTC-TEST · bez rzeczywistych pieniędzy",16f,pale,center=true)
             }
             Step.HARDWARE -> {
-                heading("Sprawdźmy Twój telefon","Wstępne sprawdzenie urządzenia")
+                heading("Sprawdźmy Twój telefon","")
+                profileChoice=null
                 val card=panel()
-                text(android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL,20f,target=card,bold=true)
-                check("Android 12 lub nowszy",android.os.Build.VERSION.SDK_INT>=31,card)
-                check("StrongBox",strongBox(),card)
-                check("Flaga klucza jednorazowego",singleUse(),card)
-                check("Flaga kluczy z limitem użyć",limitedUse(),card)
-                text("Flagi są informacyjne. Przed aktywacją wygenerujemy jednorazowy klucz testowy, sprawdzimy jego profil, autoryzację i atestację. Nie jest to pełna kwalifikacja urządzenia.",18f,muted,card)
-                text("Wybierz jawnie profil eksperymentalny",18f,bold=true)
-                val group=RadioGroup(this).apply {orientation=RadioGroup.VERTICAL}
-                HardwareProfile.entries.forEach { profile->
-                    val supported=profile!=HardwareProfile.STRONGBOX||strongBox()
-                    group.addView(RadioButton(this).apply {
-                        id=View.generateViewId()
-                        text=profile.name+if(!supported)" — niedostępny" else ""
-                        textSize=18f;setTextColor(ink);buttonTintList=ColorStateList.valueOf(blue)
-                        minimumHeight=dp(48);isEnabled=supported
-                        isChecked=profileChoice==profile&&supported
-                        setOnClickListener {profileChoice=profile}
-                    })
-                }
-                root.addView(group)
-                checkBox("Rozumiem, że profil jest eksperymentalny i portfel używa wyłącznie OTC-TEST.",experimentalAccepted){experimentalAccepted=it}
-                if(!hardwareHint())text("Brak flag limitu użyć nie wyklucza telefonu. Rzeczywisty klucz testowy sprawdzimy przed rejestracją.",18f,amber)
-                button("Kontynuuj") {
-                    if(profileChoice==null||!experimentalAccepted||
-                        (profileChoice==HardwareProfile.STRONGBOX&&!strongBox()))
-                        status.text="Wybierz dostępny profil i zaakceptuj tryb eksperymentalny."
-                    else goStep(Step.PROFILE)
-                }
-                button("Diagnostyka sprzętu",true){diagnostics()}
+                space(24,card)
+                val result=text("Sprawdzanie…",30f,target=card,bold=true,center=true)
+                result.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+                val spinner=ProgressBar(this).apply { isIndeterminate=true }
+                card.addView(spinner,LinearLayout.LayoutParams(dp(42),dp(42)).apply{gravity=Gravity.CENTER_HORIZONTAL})
+                space(24,card)
+                val next=button("Kontynuuj"){goStep(Step.PROFILE)}
+                next.visibility=View.GONE
+                val retry=button("Sprawdź ponownie",true){goStep(Step.HARDWARE)}
+                retry.visibility=View.GONE
+                val lock=button("Ustaw blokadę ekranu",true){openSecuritySettings()}
+                lock.visibility=View.GONE
                 button("Wróć",true){goStep(Step.WELCOME)}
+                if(!secure()) {
+                    spinner.visibility=View.GONE
+                    result.text="Telefon niezgodny"
+                    status.text="Aby sprawdzić zgodność, ustaw blokadę ekranu."
+                    lock.visibility=View.VISIBLE
+                } else {
+                    hardwareCheck?.cancel()
+                    hardwareCheck=scope.launch {
+                        val chosen=strongestProfile()
+                        if(step!=Step.HARDWARE)return@launch
+                        profileChoice=chosen
+                        spinner.visibility=View.GONE
+                        result.text=if(chosen!=null)"Telefon zgodny" else "Telefon niezgodny"
+                        result.setTextColor(if(chosen!=null)green else amber)
+                        if(chosen!=null)next.visibility=View.VISIBLE
+                        else retry.visibility=View.VISIBLE
+                    }
+                }
             }
             Step.PROFILE -> {
                 heading("Jak mamy Cię nazywać?","Pseudonim będzie widoczny dla drugiej strony płatności.")
@@ -722,7 +721,7 @@ class WalletActivity:Activity() {
             Step.ISSUER -> {
                 heading("Aktywuj portfel","Jednorazowa rejestracja u emitenta")
                 check("Internet dostępny",online())
-                text("Pseudonim: "+draftName+" · "+profileChoice?.name,18f,muted)
+                text("Pseudonim: "+draftName,18f,muted)
                 text("Konfiguracja testowa emitenta",22f,bold=true)
                 text("Adres, klucz publiczny i identyfikator sieci uzyskaj z niezależnie zweryfikowanego źródła. Nie pobieramy automatycznie niezaufanego klucza.",18f,muted)
                 input("Adres HTTPS emitenta",draftUrl,InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI){draftUrl=it}
@@ -731,10 +730,11 @@ class WalletActivity:Activity() {
                 input("Minimalne poprawki OS (RRRRMM)",draftPatch,InputType.TYPE_CLASS_NUMBER){draftPatch=it}
                 button("Aktywuj portfel") {
                     launchAction("Rejestrowanie portfela…") {
-                        val profile=requireNotNull(profileChoice){"Wybierz profil urządzenia"}
-                        status.text="Sprawdzanie klucza testowego "+profile.name+"…"
-                        requireActivation(profile)
-                        require(securityAccepted&&experimentalAccepted){"Wymagana akceptacja ostrzeżeń"}
+                        require(online()){"Połącz się z Internetem"}
+                        require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
+                        status.text="Sprawdzanie zgodności telefonu…"
+                        val profile=strongestProfile()?:error("Telefon niezgodny")
+                        profileChoice=profile
                         val net=draftNetwork.trim();require(net.matches(Regex("[0-9a-fA-F]{64}"))){"Niepoprawny network_id"}
                         val patch=draftPatch.trim();require(patch.matches(Regex("[0-9]{6}"))&&patch.takeLast(2).toInt() in 1..12){"Podaj poprawki w formacie RRRRMM"}
                         val conf=SetupConfig(draftUrl.trim(),net.idBytes(),
@@ -744,7 +744,6 @@ class WalletActivity:Activity() {
                         runtime=setup.register();justRegistered=true;"Portfel zarejestrowany"
                     }
                 }
-                button("Zmień profil sprzętowy",true){goStep(Step.HARDWARE)}
                 button("Wróć",true){goStep(Step.SECURITY)}
             }
         }
@@ -761,6 +760,9 @@ class WalletActivity:Activity() {
     }
     @Deprecated("Native Activity back navigation")
     override fun onBackPressed() {
+        if(step==Step.HARDWARE&&runtime==null&&setup.config()==null) {
+            goStep(Step.WELCOME);return
+        }
         if(work?.isActive==true) {
             radio?.close()
             status.text="Operacja w toku. Przerwanie łączności nie przywraca podpisanych środków."
