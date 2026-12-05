@@ -46,9 +46,9 @@ OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfon
 
 **Pierwsza linia obrony — zapobieganie offline:** sprzętowy limit jednego podpisu na każdą monetę.
 
-**Druga linia obrony — wykrywanie po odzyskaniu łączności:** offline nie da się wykluczyć podwójnego wydania w każdych warunkach. Dlatego każdy portfel, który odzyska sieć, przesyła historię do emitenta. Emitent wykrywa konflikt dopiero wtedy, gdy otrzyma **obie** sprzeczne historie tej samej monety — mogą dotrzeć z różnych portfeli i w różnym czasie, a jeśli posiadacz jednej gałęzi nigdy się nie rozliczy, konflikt pozostanie niewykryty. Dwa różne ważne wydania tej samej monety są kryptograficznym dowodem złamania założenia sprzętowego: emitent rejestruje dowód, oznacza gałęzie jako sporne, wycofuje zaufanie do urządzenia, modelu lub portfela i rozsyła odwołania. **Późniejsze wykrycie nie cofa strat poniesionych już offline** — ogranicza jedynie dalsze szkody.
+**Druga linia obrony — wykrywanie po odzyskaniu łączności:** offline nie da się wykluczyć podwójnego wydania w każdych warunkach. Dlatego każdy portfel, który odzyska sieć, przesyła historię do emitenta. Emitent wykrywa konflikt dopiero wtedy, gdy otrzyma **obie** sprzeczne historie tej samej monety — mogą dotrzeć z różnych portfeli i w różnym czasie, a jeśli posiadacz jednej gałęzi nigdy się nie rozliczy, konflikt pozostanie niewykryty. Dwa różne ważne wydania tej samej monety są kryptograficznym dowodem złamania założenia sprzętowego: emitent rejestruje dowód, oznacza gałęzie jako sporne, blokuje portfel posiadacza spornej monety i rozsyła odwołania; wycofanie zaufania do modelu, profilu lub certyfikatu wymaga decyzji emitenta. **Późniejsze wykrycie nie cofa strat poniesionych już offline** — ogranicza jedynie dalsze szkody.
 
-**Trzecia linia obrony — limity** wartości pojedynczej monety i salda portfela, konfigurowane przez emitenta: ograniczają skalę możliwej szkody. Środki nie wygasają i nie mają limitu przeskoków — świadomie przedkładamy ciągłość działania w długotrwałym kryzysie nad ograniczenie czasu trwania ewentualnej szkody (§13).
+**Trzecia linia obrony — limity** wartości pojedynczej monety i salda portfela, konfigurowane przez emitenta: ograniczają wartość pojedynczej monety i to, ile przyjmie jeden portfel, ale nie są globalnym limitem strat. Środki nie wygasają i nie mają limitu przeskoków — świadomie przedkładamy ciągłość działania w długotrwałym kryzysie nad ograniczenie czasu trwania ewentualnej szkody (§13).
 
 **MVP:**
 - Android API 31+ (testowane na API 36), profil sprzętowy StrongBox lub TEE z potwierdzonym sprzętowym limitem użyć,
@@ -56,7 +56,7 @@ OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfon
 - jedno wejście, maksymalnie dwa wyjścia, waluta OTC-TEST,
 - serwer emitenta i rozliczeń oraz panel emitenta.
 
-**Poza zakresem:** prawdziwe PLN, rozliczenia bankowe, anonimowość, iOS z równoważną gwarancją, niezawodne odzyskiwanie utraconych środków, bezterminowa praca bez odświeżania zaufania.
+**Poza zakresem:** prawdziwe PLN, rozliczenia bankowe, anonimowość, iOS z równoważną gwarancją, odzyskiwanie utraconych środków, rekompensaty i rozstrzyganie roszczeń, bezterminowa praca bez odświeżania zaufania.
 
 ### 1.1 Scenariusz: płatności podczas awarii infrastruktury
 
@@ -149,9 +149,9 @@ Atakujący może modyfikować aplikację i zwykły system operacyjny, kopiować 
 
 Warunek sprzętowy jest **hipotezą potwierdzaną na konkretnych modelach**, nie gwarancją dla każdego Androida (wyniki: §6.2). Zwykła baza danych nie jest mechanizmem antyrollback.
 
-**Druga linia — wykrywanie i reakcja (§11, §12):** jeśli założenie sprzętowe zawiedzie, podwójne wydanie zostanie wykryte dopiero wtedy, gdy emitent otrzyma obie sprzeczne gałęzie. Konflikt jest dowodem kryptograficznym, wskazuje model i portfel, a odwołanie rozchodzi się także offline, przy okazji kolejnych płatności. Wykrycie nie cofa strat poniesionych offline przed rozejściem się odwołania.
+**Druga linia — wykrywanie i reakcja (§11, §12):** jeśli założenie sprzętowe zawiedzie, podwójne wydanie zostanie wykryte dopiero wtedy, gdy emitent otrzyma obie sprzeczne gałęzie. Konflikt jest dowodem kryptograficznym, wskazuje model i portfel, a odwołanie rozchodzi się także offline, przy okazji kolejnych płatności. Automatycznie: kwarantanna i blokada portfela; odwołanie modelu lub certyfikatu tylko decyzją emitenta (§11). Wykrycie nie cofa strat poniesionych offline przed rozejściem się odwołania.
 
-**Trzecia linia — limity (§13):** wartość pojedynczego wyjścia i saldo portfela ograniczają skalę szkody. Nie ograniczają czasu jej trwania ani zasięgu: brak wygasania i limitu przeskoków to świadomie zaakceptowane ryzyko.
+**Trzecia linia — limity (§13):** ograniczają wartość pojedynczego wyjścia i saldo portfela. Nie ograniczają łącznej straty, czasu jej trwania ani zasięgu: brak wygasania i limitu przeskoków to świadomie zaakceptowane ryzyko.
 
 **Nie zapewniamy** odporności na: kompromitację StrongBox/TEE lub korzeni atestacji przed wykryciem, utratę telefonu, kradzież środków przez złośliwy interfejs, odmowę usługi, utratę podpisu podczas awarii, aktualność odwołań bez kontaktu z siecią lub z innym portfelem. Całkowicie kopiowalne oprogramowanie bez sprzętu lub niezależnego stanu nie może zapobiegać podwójnemu wydaniu przy dwóch izolowanych telefonach.
 
@@ -297,9 +297,10 @@ TrustBody {
   issuer_keys: array<bytes>
   attestation_roots: array<bytes>  // korzenie atestacji Google (przypięte)
   policy: Policy
-  allowed_models: array<{brand: string, model: string, profiles: array<uint>}>
-  revoked_cert_serials: array<bytes>     // certyfikaty pośrednie atestacji
-  revoked_models: array<{brand: string, model: string}>
+  allowed_models: array<{brand: string, model: string, profiles: array<uint>, new_keys: uint}>
+                                   // new_keys: 1 = także nowe klucze, 0 = wycofany, tylko historia
+  revoked_cert_serials: array<bytes>     // certyfikaty pośrednie; pełne odwołanie, decyzja emitenta
+  revoked_models: array<{brand: string, model: string, profile: uint}>  // pełne odwołanie, decyzja emitenta
   revoked_wallets: array<bytes32>
   quarantined_coins: array<bytes32>
 }
@@ -419,7 +420,7 @@ Kolejność prób: StrongBox → (jeśli `StrongBoxUnavailableException` lub zby
 flowchart TD
     A["SPKI i łańcuch X.509"] --> B{"Ścieżka do przypiętego korzenia?"}
     B -->|Nie| X["Odrzuć"]
-    B -->|Tak| R{"Certyfikat lub model odwołany?"}
+    B -->|Tak| R{"Certyfikat albo model i profil odwołany?"}
     R -->|Tak| X
     R -->|Nie| C{"Atestacja wiąże SPKI?"}
     C -->|Nie| X
@@ -427,7 +428,7 @@ flowchart TD
     D -->|Nie| X
     D -->|Tak| E{"GENERATED, SIGN, P-256, SHA-256, challenge?"}
     E -->|Nie| X
-    E -->|Tak| M{"Marka i model na liście dozwolonych dla profilu?"}
+    E -->|Tak| M{"Model i profil na liście dozwolonych? Dla nowego klucza także new_keys = 1"}
     M -->|Nie| X
     M -->|Tak| F{"Verified boot green, bootloader zablokowany, poziom poprawek?"}
     F -->|Nie| X
@@ -442,7 +443,8 @@ Weryfikator MUSI:
 - Odczytać `attestationIdBrand` i `attestationIdModel` z hardwareEnforced i porównać z listą dozwolonych modeli.
 - Sprawdzić challenge oferty lub emisji; w historii — kryptograficzne powiązanie dowodu z kluczem i podpisanym wyjściem.
 - Sprawdzić `rootOfTrust` (verified boot `Verified`, `deviceLocked = true`) i minimalny poziom poprawek z polityki.
-- Sprawdzić odwołania z pakietu zaufania (certyfikaty pośrednie, modele).
+- Rozróżniać **kwalifikację nowego klucza** od **walidacji dowodu historycznego**. Nowy klucz to właściciel wyjścia przyjmowanej transakcji (klucz odbiorcy z oferty i klucz reszty), emisji lub odświeżenia — wymaga modelu i profilu z `new_keys = 1`. Klucze wcześniejszych węzłów historii, łącznie z wydawanym wejściem, wymagają tylko, żeby model i profil były na liście i nie były odwołane. Wycofanie modelu dla nowych kluczy nie unieważnia historycznej emisji.
+- Sprawdzić pełne odwołania z pakietu zaufania (`revoked_cert_serials`, `revoked_models` z profilem). Obejmują one także dowody historyczne, dlatego wymagają decyzji emitenta (§11).
 - Nie traktować tagu `rollbackResistance [303]` jako dowodu atomowego zużycia; nie zakładać możliwości wymuszenia go publicznym API.
 - Nie traktować atestacji przy generowaniu jako dowodu aktualnego stanu urządzenia ani dostępnego budżetu podpisów.
 
@@ -512,7 +514,7 @@ sequenceDiagram
     HB-->>B: PK_B + KeyProof
     B-->>A: RECEIVER_OFFER: oferta podpisana kluczem portfela B
     A->>A: Sprawdź WalletCert B, ofertę, atestację, limity
-    A->>A: Ekran potwierdzenia: "Zapłać 30,00 dla Sklep ..."
+    A->>A: Ekran potwierdzenia: "Zapłać 30,00 dla Kasa 3"
     A->>HA: Generuj świeży SK_A2 dla reszty
     HA-->>A: PK_A2 + KeyProof
     A->>A: Zbuduj tx: 100 → 30 + 70
@@ -522,11 +524,12 @@ sequenceDiagram
     A->>A: Zapisz intent, zarezerwuj wejście
     A->>HA: Podpisz spend_msg dla M:0
     HA-->>A: SIG_A, budżet SK_A = 0
-    A->>A: Trwale zapisz podpis i outbox
+    A->>A: Walidacja własnej tx, atomowy zapis tx, podpisu, dowodów, wejścia i outboxu
+    Note over A: Reszta 70,00 dostępna od razu, bez czekania na ACK
     A->>B: PAYMENT_PACKAGE: tx + podpis + DAG
     B->>B: Pełna walidacja i atomowy zapis UTXO
     B-->>A: ACK podpisany kluczem portfela B
-    A->>A: Zakończ transfer, udostępnij resztę
+    A->>A: Oznacz płatność jako dostarczoną
     Note over A,B: Brak Internetu i zewnętrznej autoryzacji
 ```
 
@@ -559,8 +562,9 @@ Suma wejść równa się sumie wyjść. Każde wyjście ma deterministyczny `coi
 ### 8.3 Podpisanie i dostarczenie
 
 - A trwale zapisuje niezmienny intent przed podpisem. Keystore podpisuje `spend_msg`. Sprzęt nie kontroluje kwoty ani semantyki transakcji — robi to weryfikator odbiorcy. Jednorazowość egzekwuje sprzęt.
+- Po podpisie A wykonuje pełną lokalną walidację własnej transakcji i atomowo zapisuje transakcję, podpis, dowody, stan wydanego wejścia i outbox. Od tej chwili **reszta jest dostępna** — także do dalszego wydania offline — niezależnie od ACK odbiorcy.
 - B otrzymuje cały dowód, sprawdza go, atomowo zapisuje transakcję oraz własne UTXO i dopiero wtedy odsyła ACK. ACK jest podpisany **kluczem portfela B — nigdy kluczem monety**, bo zużyłoby to budżet dalszego wydania.
-- Brak ACK nie cofa podpisu. Reszta jest udostępniana po ACK; przy jego utracie A ponawia dostarczenie identycznej paczki. Podpisana, niedostarczona płatność jest traktowana jako wydana do czasu rozliczenia (§11).
+- ACK potwierdza wyłącznie dostarczenie płatności. Jego brak nie unieważnia transakcji ani nie odblokowuje starego wejścia; A ponawia dostarczenie identycznej paczki. Podpisana, niedostarczona płatność jest wydana — środki nie są odtwarzane po upływie czasu, braku ACK ani braku zgłoszenia przez odbiorcę (§14).
 - Docelowo podpis wydania może wymagać uwierzytelnienia biometrycznego (klucz z `setUserAuthenticationRequired`) jako zastępstwo wycofanego Android Protected Confirmation. MVP: ekran potwierdzenia w aplikacji.
 
 ---
@@ -602,7 +606,7 @@ verifyPayment(package, expectedOffer, localState, trust):
             require valid serial, currency, policy_version
             for out in outputs:
                 require 0 < out.amount <= policy.max_output_value
-                require verifyAttestation(out, trust)        // §6.4
+                require verifyAttestation(out, trust, HISTORICAL)  // §6.4: emisja to dla odbiorcy historia
         else:  // Transaction
             require nonempty, unique, sorted, resolved inputs
             require exactly one valid witness per input
@@ -618,7 +622,7 @@ verifyPayment(package, expectedOffer, localState, trust):
             require outputs[0].owner_spki == offer.owner_spki and amount == offer.amount
             for out in outputs:
                 require 0 < out.amount <= policy.max_output_value
-                require verifyAttestation(out, trust)
+                require verifyAttestation(out, trust, NEW if node is the paid tx else HISTORICAL)
         require no duplicate IDs or conflicting node definitions
 
     require requested output matches local offer, amount and key
@@ -682,9 +686,10 @@ sequenceDiagram
         E-->>S: Potwierdzenie wykupu, nowe Mint, pakiet zaufania
     else Konflikt: dwa wydania tej samej monety
         E->>E: Zapisz dowód, kwarantanna obu gałęzi i potomków
-        E->>E: Odwołaj certyfikat atestacji lub model, portfel właściciela
+        E->>E: Zablokuj portfel właściciela spornej monety
         E-->>S: Status sporny + nowy pakiet zaufania z odwołaniami
-        E->>P: Alert: konflikt, model urządzenia, portfel, kwota
+        E->>P: Alert: dowód, model i profil, portfel, kwota
+        Note over E,P: Odwołanie modelu, profilu lub certyfikatu tylko decyzją emitenta
     end
     E->>P: Aktualizacja: emisja, obieg, wykup
 ```
@@ -727,12 +732,12 @@ settle(report):
 
 raiseConflict(coin, txA, txB):
     evidence = (tx(txA), tx(txB), witnesses, DAG, attestation(owner(coin)))
+    store(evidence)                                   // zapisy nie są kasowane, saldo nie jest przywracane
     quarantine(descendants(txA) ∪ descendants(txB))   // także przez refreshLinks: odświeżenie nie usuwa kwarantanny
     reportRedeemed(descendants(txA) ∪ descendants(txB)) // zrealizowany wykup nie jest cofany, tylko raportowany
-    revoke(attestationIntermediate(owner(coin)))  // lub model, wg polityki
     revokeWallet(walletOf(owner(coin)))           // z podpisanej oferty, która utworzyła monetę
-    publishTrustPackage(version + 1)
-    alertPanel(evidence)
+    publishTrustPackage(version + 1)              // kwarantanna i blokada portfela
+    alertPanel(evidence, scale(model, profile))   // model, profil, certyfikat: tylko decyzja emitenta
 ```
 
 **Wykup:** mechanizm wyjścia środków z systemu. Posiadacz monety podpisuje `RedeemBody` kluczem monety (zużywając go). Wykup jest wydaniem w tym samym rejestrze, więc wykup monety wcześniej wydanej offline zostaje wykryty jako konflikt. Wykup jest atomowy i idempotentny: identyczne ponowienie zwraca zapisany wynik, bez ponownej wypłaty. **Późniejszy konflikt nie cofa zrealizowanego wykupu** — jeśli druga gałąź ujawni się po wykupie, strata pozostaje i jest raportowana. W MVP wykup jest wyłącznie demonstracyjny, bez rzeczywistych pieniędzy.
@@ -743,7 +748,15 @@ raiseConflict(coin, txA, txB):
 
 **Tryb walidacji przy rozliczeniu:** raport może zawierać obie gałęzie konfliktu (portfel zgłasza dowód zapisany w `conflicts`, §16). Dlatego serwer sprawdza kryptograficzną poprawność wszystkich gałęzi, ale nie odrzuca raportu z powodu dwóch wydań tego samego wejścia — przekazuje je do `raiseConflict`.
 
-**Kto ponosi stratę przy konflikcie:** decyzja regulaminowa poza protokołem. Propozycja MVP: emitent pokrywa straty uczciwych odbiorców z funduszu ryzyka (ograniczonego limitami z §13), a portfel właściciela wydanej podwójnie monety jest blokowany. **Blokada portfela nie oznacza identyfikacji konkretnej osoby** — w MVP emitent zna tylko `wallet_id`, pseudonim i model urządzenia.
+**Stopniowana reakcja na konflikt:**
+
+1. **Automatycznie:** zapis dowodu, kwarantanna spornej monety i jej potomków (także przez łańcuchy odświeżeń), blokada portfela posiadacza spornej monety zgodnie z polityką, nowy pakiet zaufania.
+2. **Decyzją emitenta, po potwierdzeniu podatności danego profilu:** wycofanie modelu i profilu dla nowych kluczy (`new_keys = 0`). Historyczne dowody pozostają ważne. Uczciwy odbiorca odrzuci reszty i odbiory na kluczach z tego modelu, więc portfel może wydać istniejące monety tylko w całości albo wykupić je online.
+3. **Decyzją emitenta, przy potwierdzonej możliwości ponownego podpisu lub wydobycia klucza:** pełne odwołanie modelu i profilu lub certyfikatu pośredniego (`revoked_models`, `revoked_cert_serials`). Obejmuje także dowody historyczne, więc zatrzymuje offline monety uczciwych posiadaczy tego modelu; panel pokazuje przed decyzją skalę (emisje i monety w obiegu na danym modelu i profilu).
+
+Pojedynczy konflikt nigdy nie odwołuje automatycznie całego modelu ani współdzielonego certyfikatu pośredniego. **Urządzenie:** certyfikaty atestacji nie służą do identyfikacji pojedynczego telefonu, a atestacja identyfikatorów urządzenia wymaga uprawnień niedostępnych dla zwykłej aplikacji. W MVP reakcja na poziomie urządzenia oznacza więc blokadę portfela i kwarantannę jego spornych monet.
+
+**Odpowiedzialność finansowa:** poza protokołem i poza MVP. Zasady rekompensat ustala emitent w przyszłym wdrożeniu. W MVP przy konflikcie emitent zapisuje dowody, blokuje portfel i obejmuje sporne monety kwarantanną — bez kasowania zapisów, przywracania salda i obietnicy zwrotu środków. Limity z §13 nie są globalnym ograniczeniem strat. MVP demonstruje wykrywanie, raportowanie i reakcję, a nie rozstrzyganie roszczeń. **Blokada portfela nie oznacza identyfikacji konkretnej osoby** — w MVP emitent zna tylko `wallet_id`, pseudonim i model urządzenia.
 
 **Co wiadomo przy konflikcie:** portfel posiadacza monety (`wallet_id` z podpisanej oferty, która ją utworzyła, lub z emisji) i model urządzenia (z atestacji klucza monety). Bez opcjonalnego powiązania z tożsamością nie wiadomo, kto jest właścicielem portfela.
 
@@ -810,7 +823,7 @@ stateDiagram-v2
     AVAILABLE --> PREPARED: trwały intent
     PREPARED --> AVAILABLE: anulowanie przed próbą podpisu
     PREPARED --> SIGNING: start operacji sprzętowej
-    SIGNING --> SIGNED_PENDING: podpis zapisany
+    SIGNING --> SIGNED_PENDING: walidacja i atomowy zapis, reszta dostępna
     SIGNING --> UNCERTAIN: crash lub nieznany rezultat
     SIGNED_PENDING --> SIGNED_PENDING: retry identycznej paczki
     SIGNED_PENDING --> DELIVERED: ACK
@@ -822,18 +835,20 @@ stateDiagram-v2
     LOST --> [*]
 ```
 
+Stany dotyczą wydawanego wejścia. Wyjście reszty jest osobnym UTXO i staje się dostępne w chwili przejścia do `SIGNED_PENDING` — także do dalszego wydania offline — niezależnie od ACK. `SIGNED_PENDING` nie wraca do `AVAILABLE`: brak ACK nie unieważnia transakcji ani nie odblokowuje wejścia. `LOST` jest stanem końcowym, bez automatycznego przywracania salda.
+
 | Awaria | Działanie |
 |---|---|
 | Przed SIGNING | Anulowanie przygotowania |
 | Podpis zapisany, brak wysyłki | Retry z outbox (ta sama sesja lub nowa, uwierzytelniona kluczem portfela) |
 | B odebrał, ale nie zapisał | Brak ACK, retransmisja |
-| B zapisał, ACK zaginął | Idempotentny ACK bez ponownego zaliczenia |
-| Sprzęt zużył klucz, podpis nie został zapisany | UNCERTAIN; możliwa trwała utrata wartości monety |
-| Podpis zapisany, odbiorca nigdy nie odebrał | Moneta wydana do rozliczenia; emitent widzi, że odbiorca jej nie zgłosił, i może ją odtworzyć po okresie karencji (decyzja regulaminowa) |
+| B zapisał, ACK zaginął | Idempotentny ACK bez ponownego zaliczenia; reszta A jest już dostępna |
+| Sprzęt zużył klucz, podpis nie został zapisany | UNCERTAIN, a bez bezpiecznego odzyskania LOST; trwała utrata wartości całej monety (łącznie z resztą), bez automatycznego przywracania salda |
+| Podpis zapisany, odbiorca nigdy nie odebrał | Moneta wydana, reszta dostępna; dozwolone tylko ponowne dostarczenie identycznej paczki. Środki nie są odtwarzane po upływie czasu, braku ACK ani braku zgłoszenia przez odbiorcę — odbiorca może mieć ważną transakcję i pozostawać offline dowolnie długo |
 | Część podpisów transakcji wielowejściowej | Nie uznawaj żadnego wyjścia, nie zmieniaj intentu |
 | Utrata telefonu | Możliwa nieodwracalna utrata środków offline (jak gotówki); portfel można zablokować u emitenta |
 
-Publiczne API Androida nie zapewnia atomowej operacji „zużyj klucz i trwale zapisz podpis”. Dziennik ogranicza ryzyko, ale nie usuwa krytycznego okna. Po rozpoczęciu SIGNING nie wolno automatycznie odblokować wejścia na podstawie timeoutu, braku ACK lub odtworzonej bazy. Wznowienie przesyła identyczny podpisany dokument; nigdy nie tworzy nowego transferu do innego odbiorcy.
+Publiczne API Androida nie zapewnia atomowej operacji „zużyj klucz i trwale zapisz podpis”. Dziennik ogranicza ryzyko, ale nie usuwa krytycznego okna. Po rozpoczęciu SIGNING nie wolno automatycznie odblokować wejścia na podstawie timeoutu, braku ACK lub odtworzonej bazy, a emitent nie odtwarza środków nadawcy na podstawie okresu karencji ani braku zgłoszenia przez odbiorcę. Bezpieczne odzyskiwanie środków jest poza MVP (§23). Wznowienie przesyła identyczny podpisany dokument; nigdy nie tworzy nowego transferu do innego odbiorcy.
 
 ---
 
@@ -900,7 +915,7 @@ settlement_queue(item_id PK, kind, body, signed_request, status)   // trwały in
 conflicts(coin_id PK, tx_a, tx_b, evidence, reported)
 ```
 
-Saldo dostępne to suma unikalnych własnych, zweryfikowanych UTXO bez blokady, znanego wydania, kwarantanny lub stanu niepewnego. Obecność aliasu nie dowodzi dostępnego budżetu podpisów. Po odtworzeniu bazy interfejs może pokazać błędne saldo, ale sprzęt odmówi drugiego podpisu. SQLite nie jest mechanizmem antyrollback. Historia ujawnia kwoty i powiązania; ograniczamy logi, szyfrujemy dane w spoczynku i nie eksportujemy kluczy prywatnych.
+Saldo dostępne to suma unikalnych własnych, zweryfikowanych UTXO bez blokady, znanego wydania, kwarantanny lub stanu niepewnego; reszta z podpisanej i zapisanej transakcji wlicza się do salda bez czekania na ACK. Obecność aliasu nie dowodzi dostępnego budżetu podpisów. Po odtworzeniu bazy interfejs może pokazać błędne saldo, ale sprzęt odmówi drugiego podpisu. SQLite nie jest mechanizmem antyrollback. Historia ujawnia kwoty i powiązania; ograniczamy logi, szyfrujemy dane w spoczynku i nie eksportujemy kluczy prywatnych.
 
 Rejestr serwera emitenta (§11) dla wykupu i odświeżenia:
 
@@ -926,7 +941,7 @@ Unikalność `coin_id` w rejestrze wydań rozstrzyga równoległe wnioski dla te
 | Klon na inne urządzenie | Nieeksportowalny klucz |
 | Fałszywy certyfikat lub emulator | Walidacja korzenia, SPKI, challenge, profilu i listy modeli |
 | Programowy limit użycia | Odrzucenie bez `[405]` w hardwareEnforced |
-| Złamanie sprzętu jednego modelu | Po otrzymaniu obu gałęzi: konflikt jako dowód → kwarantanna, odwołanie modelu lub certyfikatu, blokada portfela; limity z §13. Nie cofa strat poniesionych offline |
+| Złamanie sprzętu jednego modelu | Po otrzymaniu obu gałęzi: konflikt jako dowód → kwarantanna spornych monet i potomków, blokada portfela; wycofanie lub odwołanie modelu, profilu lub certyfikatu tylko decyzją emitenta. Limity z §13 ograniczają wartość monety i saldo portfela, nie łączną stratę. Nie cofa strat poniesionych offline, brak rekompensat w MVP |
 | Przestarzały pakiet zaufania | Rozsyłanie przy płatnościach; ostrzeżenie w interfejsie; znane odwołania nadal obowiązują |
 | Podszycie się pod odbiorcę | Certyfikat portfela wystawiony przez emitenta (pseudonim, bez weryfikacji tożsamości w MVP), nazwa na ekranie, porównanie tokenu |
 | Fałszywy pakiet zaufania | Podpis weryfikowany kluczem emitenta z wcześniej przyjętego pakietu, `network_id`, rosnąca wersja, limit rozmiaru |
@@ -937,7 +952,7 @@ Unikalność `coin_id` w rejestrze wydań rozstrzyga równoległe wnioski dla te
 | Powtórzone wejścia lub przodkowie | Walidacja DAG, `spentBy` |
 | Root lub zmodyfikowany interfejs | Nie rozmnaża wartości przy spełnieniu założeń; może spalić lub ukraść środki właściciela |
 | Skompromitowany emitent lub korzeń atestacji | Brak pełnej ochrony |
-| Przerwanie transferu | Outbox, retry; ryzyko utraty podpisu |
+| Przerwanie transferu | Outbox, retransmisja identycznej paczki, reszta dostępna bez ACK; ryzyko utraty podpisu bez automatycznego przywracania salda |
 | Nadmierna historia, złośliwe kodowanie | Techniczne limity rozmiaru paczki i grafu, ścisły dekoder, testy z losowymi danymi |
 
 ---
@@ -991,7 +1006,7 @@ Ekrany:
 | D1 | Sprzętowy klucz jednorazowy na każdą monetę (UTXO) | Jedyny dostępny dla aplikacji stan, którego rollback nie przywraca | Wymaga urządzeń z `[405]` w hardwareEnforced |
 | D2 | Otrzymane środki można wydać dalej offline | Odbiorca może zapłacić dalej bez sieci | Ryzyko rozejścia fałszywych monet przy złamaniu sprzętu → D3, D4 |
 | D3 | Warstwa rozliczenia z wykrywaniem konfliktów i odwołaniami | Druga linia obrony; wymóg obsługi synchronizacji i konfliktów | Serwer emitenta i panel emitenta |
-| D4 | Konfigurowalne limity wartości monety i salda portfela; techniczne limity paczki i grafu | Ograniczenie skali szkody i rozmiaru danych | Moneta z dowodem przekraczającym limity techniczne wymaga odświeżenia online |
+| D4 | Konfigurowalne limity wartości monety i salda portfela; techniczne limity paczki i grafu | Ograniczenie wartości pojedynczej monety, salda portfela i rozmiaru danych (nie globalny limit strat) | Moneta z dowodem przekraczającym limity techniczne wymaga odświeżenia online |
 | D5 | Certyfikaty portfeli i podpisane oferty; rejestracja bez obowiązkowej weryfikacji tożsamości | Zamknięty krąg zarejestrowanych portfeli, wskazanie portfela przy konflikcie, nazwa odbiorcy na ekranie | Stały `wallet_id` pozwala korelować transakcje; blokada portfela nie identyfikuje osoby |
 | D6 | Lista dozwolonych modeli w atestacji | Flagi systemowe są niewiarygodne; trwałość zużycia trzeba testować per model | Nowe modele wymagają testu i aktualizacji pakietu zaufania |
 | D7 | Profil TEE dopuszczony obok StrongBox | Oba profile atestują `[405]` sprzętowo; StrongBox bywa wolniejszy | Każdy model i profil wymaga kwalifikacji (§6.1), do tego czasu wyniki są eksperymentalne; polityka może zawęzić do StrongBox |
@@ -1001,6 +1016,8 @@ Ekrany:
 | D11 | Brak programowego fallbacku | Programowy limit nie chroni przed rollbackiem | Urządzenia bez wsparcia nie mogą uczestniczyć (poza siecią MOCK) |
 | D12 | Tylko Android w MVP | iOS nie udostępnia kluczy z limitem użyć; emulacja karty wymaga uprawnienia Apple | iOS w planach rozwoju (§23) |
 | D13 | Brak limitu przeskoków i wygasania środków; ostrzeżenie zamiast blokady przy przestarzałym pakiecie zaufania | Ciągłość działania w długotrwałym kryzysie | Świadomie zwiększone ryzyko strat przy kompromitacji sprzętu |
+| D14 | Reszta dostępna po podpisie i atomowym zapisie, bez czekania na ACK; brak automatycznego odtwarzania środków | ACK potwierdza tylko dostarczenie; odtwarzanie po czasie powielałoby wartość | Niedostarczona płatność i utracony podpis to w MVP trwała strata nadawcy |
+| D15 | Stopniowana reakcja na konflikt: automatycznie kwarantanna i blokada portfela, wycofanie lub odwołanie modelu, profilu lub certyfikatu tylko decyzją emitenta | Pojedynczy konflikt nie uderza w uczciwe portfele tego samego modelu | Do decyzji emitenta złamany model może dalej wydawać istniejące monety offline |
 
 ---
 
@@ -1041,7 +1058,7 @@ Kolejność prac:
 4. B płaci C 30,00 otrzymanymi środkami — offline.
 5. **Atak:** przywrócenie kopii danych aplikacji A; aplikacja pokazuje 100,00, ale próba płatności kończy się odmową sprzętu.
 6. Powrót sieci: B i C rozliczają się, C wykupuje 30,00; panel pokazuje obieg i wykup.
-7. **Druga linia obrony:** w sieci `MOCK` (klucze programowe, osobny `network_id`) pokazujemy wymuszone podwójne wydanie — rozliczenie wykrywa konflikt, panel wyświetla alert i odwołanie, a nowy pakiet zaufania trafia offline do kolejnego telefonu przy płatności.
+7. **Druga linia obrony:** w sieci `MOCK` (klucze programowe, osobny `network_id`) pokazujemy wymuszone podwójne wydanie — rozliczenie wykrywa konflikt, panel wyświetla alert z dowodem, portfel zostaje zablokowany, a nowy pakiet zaufania z blokadą i kwarantanną trafia offline do kolejnego telefonu przy płatności.
 
 Zapas: nagranie wideo całego scenariusza na wypadek problemów z łącznością radiową na scenie.
 
@@ -1053,8 +1070,8 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
   - Specyfikacja v0.2 i nowy `README.md` w repozytorium, uzupełnione wszystkie `[UZUPEŁNIJ]`.
   - *Gotowe, gdy:* oba pliki są w `main`, diagramy Mermaid renderują się na GitHubie, w dokumentacji nie ma placeholderów.
 - [ ] **Z2. Rozliczenie po odzyskaniu sieci i wykrywanie konfliktów** (§11)
-  - Endpoint `SettlementReport` w `backend/`, walidacja grafu, rejestr `coin_id → tx_id`, idempotencja, kwarantanna, dowód konfliktu.
-  - *Gotowe, gdy:* ponowne wysłanie raportu nie zmienia stanu; dwa wydania tej samej monety tworzą konflikt z dowodem.
+  - Endpoint `SettlementReport` w `backend/`, walidacja grafu, rejestr `coin_id → tx_id`, idempotencja, kwarantanna, dowód konfliktu, stopniowana reakcja (automatycznie kwarantanna i blokada portfela).
+  - *Gotowe, gdy:* ponowne wysłanie raportu nie zmienia stanu; dwa wydania tej samej monety tworzą konflikt z dowodem, kwarantanną potomków i blokadą portfela, a model i certyfikat pośredni pozostają nieodwołane do decyzji emitenta.
 - [ ] **Z3. Wykup i odświeżenie monet** (§11)
   - `RedeemBody`, `RefreshBody`, podpis kluczem monety, wykup jako wydanie w tym samym rejestrze, atomowe i idempotentne rozliczenie po `redeem_id` / `refresh_id`, zachowanie wartości przy odświeżeniu, łańcuch `coin_id → refresh_id → mint_id`, trwały intent i ponowienia po stronie portfela.
   - *Gotowe, gdy:* wykup monety wydanej wcześniej offline daje konflikt; ponowienie wykupu lub odświeżenia zwraca zapisany wynik bez ponownej wypłaty lub emisji; konflikt ujawniony po odświeżeniu obejmuje kwarantanną nową emisję; równoległe wnioski dla tej samej monety dają jeden wynik.
@@ -1068,17 +1085,17 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
   - Rejestracja portfela z dowodem posiadania klucza portfela i pseudonimem (bez weryfikacji tożsamości i danych osobowych), `WalletCert`, oferta podpisana kluczem portfela, `ACK` i `RESUME` podpisane kluczem portfela (nigdy kluczem monety).
   - *Gotowe, gdy:* płacący widzi pseudonim odbiorcy z certyfikatu; oferta bez ważnego certyfikatu jest odrzucana; rejestracja bez poprawnego podpisu challenge kluczem portfela jest odrzucana.
 - [ ] **Z7. Atestacja: lista modeli i profil TEE** (§6)
-  - `setDevicePropertiesAttestationIncluded(true)`, odczyt marki i modelu z hardwareEnforced, profile `STRONGBOX` / `TEE`, odwołania certyfikatów i modeli.
-  - *Gotowe, gdy:* klucz z modelu spoza listy lub z `[405]` w softwareEnforced jest odrzucany.
+  - `setDevicePropertiesAttestationIncluded(true)`, odczyt marki i modelu z hardwareEnforced, profile `STRONGBOX` / `TEE`, tryby nowego klucza i dowodu historycznego, wycofanie dla nowych kluczy (`new_keys`), pełne odwołanie certyfikatów oraz modeli z profilem.
+  - *Gotowe, gdy:* klucz z modelu spoza listy lub z `[405]` w softwareEnforced jest odrzucany; model wycofany dla nowych kluczy nie przyjmuje nowych wyjść, ale jego historyczne dowody przechodzą; pełne odwołanie odrzuca także historię.
 - [ ] **Z8. Transport: Nearby Connections** (§8.1, §15)
   - Moduł za interfejsem transportu niezależnym od protokołu monet i weryfikatora; implementacja Nearby: `P2P_POINT_TO_POINT`, rozgłaszanie przez odbiorcę, obowiązkowe porównanie tokenu na obu ekranach, `session_id` z tokenem, payloady bytes / stream, uprawnienia Androida 12+ i 13+.
-  - *Gotowe, gdy:* pełna płatność `HELLO` → `ACK` działa w trybie samolotowym z włączonym Bluetooth i Wi-Fi; połączenia nie da się zaakceptować bez porównania tokenu; protokół i weryfikator nie korzystają bezpośrednio z API Nearby.
+  - *Gotowe, gdy:* pełna płatność `HELLO` → `ACK` działa w trybie samolotowym z włączonym Bluetooth i Wi-Fi; połączenia nie da się zaakceptować bez porównania tokenu; protokół i weryfikator nie korzystają bezpośrednio z API Nearby; po utracie ACK reszta jest dostępna i przechodzi kolejny transfer offline, a płatność jest ponawiana identyczną paczką.
 - [ ] **Z9. Kodowanie: deterministyczny CBOR** (§4.1)
   - Profil z §4.1 w Kotlinie (aplikacja) i TypeScripcie (serwer) na wybranych bibliotekach, kontrola przez ponowne kodowanie, separatory domen, wspólne wektory testowe identyfikatorów i podpisów, pozytywne i negatywne.
   - *Gotowe, gdy:* identyfikatory i podpisy liczone w aplikacji i na serwerze są identyczne dla wektorów testowych, a oba dekodery odrzucają wszystkie wektory negatywne.
 - [ ] **Z10. Panel emitenta** (§18)
-  - Emisja, monety w obiegu, wykupione, konflikty, odwołania, wersja pakietu zaufania.
-  - *Gotowe, gdy:* demo pokazuje konflikt z sieci `MOCK` jako alert.
+  - Emisja, monety w obiegu, wykupione, konflikty, odwołania, wersja pakietu zaufania, decyzja o wycofaniu lub odwołaniu modelu, profilu lub certyfikatu ze skalą (emisje i monety w obiegu na modelu i profilu).
+  - *Gotowe, gdy:* demo pokazuje konflikt z sieci `MOCK` jako alert z dowodem; odwołanie modelu wymaga osobnej decyzji w panelu.
 - [ ] **Z11. Sieć `MOCK` do demonstracji konfliktu** (§6.1, §21)
   - Osobny `network_id`, klucze programowe, wymuszone podwójne wydanie.
   - *Gotowe, gdy:* `MOCK` nigdy nie jest akceptowany w sieci produkcyjnej demo, a rozliczenie `MOCK` wykrywa konflikt.
@@ -1099,11 +1116,13 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
 - [ ] Wyścig równoległych operacji nie daje dwóch ważnych podpisów.
 - [ ] Restart i przywrócenie bazy nie przywracają zdolności wydania.
 - [ ] Odtworzenie keybloba i pełnego stanu przetestowane na urządzeniu testowym; sam backup aplikacji nie wystarcza do deklaracji pełnej ochrony przed rollbackiem.
-- [ ] Odrzucane są klucze programowe, sfałszowane łańcuchy, błędny challenge, modele spoza listy, odwołane certyfikaty i portfele.
+- [ ] Odrzucane są klucze programowe, sfałszowane łańcuchy, błędny challenge, modele spoza listy, odwołane certyfikaty i portfele; model wycofany dla nowych kluczy jest odrzucany tylko dla nowych wyjść, a historyczne dowody z niego przechodzą.
 - [ ] Odrzucane są zmienione kwoty, powtórzone wejścia, przepełnienia, niepełny lub cykliczny DAG, brak podpisu, obca sieć, przekroczony limit wartości monety lub salda portfela, przekroczone limity techniczne paczki i grafu.
 - [ ] Replay nie zwiększa salda; ACK nie zużywa klucza monety.
 - [ ] Podział 100 na 30 + 70 i kolejny transfer offline działają.
-- [ ] Rozliczenie po odzyskaniu sieci jest idempotentne; wykup działa; ponowienie wykupu lub odświeżenia nie powoduje ponownej wypłaty ani emisji; konflikt w sieci MOCK jest wykrywany i skutkuje odwołaniem.
+- [ ] Reszta jest dostępna po podpisie i atomowym zapisie, bez ACK; po utracie ACK reszta przechodzi kolejny transfer offline, a płatność jest ponawiana identyczną paczką.
+- [ ] Brak ACK, upływ czasu ani brak zgłoszenia przez odbiorcę nie przywracają salda nadawcy.
+- [ ] Rozliczenie po odzyskaniu sieci jest idempotentne; wykup działa; ponowienie wykupu lub odświeżenia nie powoduje ponownej wypłaty ani emisji; konflikt w sieci MOCK jest wykrywany i skutkuje kwarantanną spornych monet z potomkami i blokadą portfela, bez automatycznego odwołania modelu ani certyfikatu pośredniego.
 - [ ] Nowszy pakiet zaufania przechodzi offline przy płatności i jest stosowany przed walidacją tej płatności; pakiet z kluczem spoza wcześniej przyjętego pakietu, z obcej sieci, starszy lub większy niż `max_trust_bytes` jest odrzucany.
 - [ ] Przestarzały pakiet zaufania wyświetla ostrzeżenie, ale nie blokuje płatności; odwołania z posiadanego pakietu nadal obowiązują.
 - [ ] Moneta bez limitu przeskoków i bez daty ważności przechodzi kolejne przekazania offline, dopóki jej dowód mieści się w limitach technicznych.
@@ -1123,6 +1142,8 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
 | Generowanie atestacji offline (RKP) | Do przetestowania seriami w trybie samolotowym |
 | Pojemność bezpiecznej pamięci na niewykorzystane klucze | Do zmierzenia |
 | Atomowe zużycie klucza i zapis podpisu | Brak gwarancji publicznego API |
+| Bezpieczne odzyskiwanie środków | Poza MVP: utrata podpisu, niedostarczona płatność i utrata telefonu nie przywracają salda; automatyczne odtwarzanie groziłoby powieleniem wartości |
+| Odpowiedzialność finansowa i rekompensaty | Poza protokołem i MVP; decyzja emitenta w przyszłym wdrożeniu |
 | Urządzenia bez Google Play services | Nieobsługiwane w MVP (Nearby); wymagają innej implementacji interfejsu transportu (§15) |
 | Rozrost historii (DAG) | Brak limitu przeskoków; dalsze wydawanie ograniczają limity techniczne (§13). Do rozwiązania: deduplikacja certyfikatów, kompresja, punkty kontrolne; do zmierzenia: liczba przekazań mieszcząca się w limitach |
 | Prywatność | Jawny DAG ujawnia kwoty i `wallet_id`; anonimowość poza zakresem |
