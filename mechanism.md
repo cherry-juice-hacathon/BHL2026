@@ -52,7 +52,7 @@ OneTimeCash (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfon
 
 **MVP:**
 - Android API 31+ (testowane na API 36), profil sprzętowy StrongBox lub TEE z potwierdzonym sprzętowym limitem użyć,
-- transport: Google Nearby Connections (Bluetooth / Wi-Fi Direct, bez Internetu), NFC opcjonalnie do rozpoczęcia sesji,
+- transport: Google Nearby Connections (Bluetooth / Wi-Fi Direct, bez Internetu; wymaga Google Play services) za wymiennym interfejsem transportu, NFC opcjonalnie do rozpoczęcia sesji,
 - jedno wejście, maksymalnie dwa wyjścia, waluta OTC-TEST,
 - serwer emitenta i rozliczeń oraz panel emitenta.
 
@@ -126,7 +126,7 @@ flowchart TB
 | Keystore adapter | Generowanie i użycie kluczy, bez eksportu klucza prywatnego |
 | Trust store | Pakiet zaufania: klucze emitenta, korzenie atestacji, polityka, odwołania |
 | Storage | Dowody, UTXO, dziennik, outbox, inbox, kolejka rozliczeń |
-| Transport | Nearby Connections: sesja, porównanie tokenu, przesył paczek |
+| Transport | Wymienny moduł za interfejsem niezależnym od protokołu monet i weryfikatora (§15); w MVP Nearby Connections: sesja, obowiązkowe porównanie tokenu, przesył paczek |
 | Settlement client | Wysyłka historii, wykup i odświeżanie monet, pobranie pakietu zaufania |
 | Serwer emitenta (`backend/`, NestJS) | Rejestracja portfeli, emisja, rejestr wydanych monet, wykrywanie konfliktów, odwołania |
 | Panel emitenta | Emisja, obieg, wykup, konflikty, wersja pakietu zaufania |
@@ -343,14 +343,25 @@ Własność i kwota wynikają z podpisanego dokumentu pochodzenia. Każde wejśc
 
 | Profil | Warunek | Status |
 |---|---|---|
-| `STRONGBOX` | `attestationSecurityLevel = StrongBox`, `usageCountLimit [405] = 1` w hardwareEnforced | preferowany |
-| `TEE` | `attestationSecurityLevel = TrustedEnvironment`, `usageCountLimit [405] = 1` w hardwareEnforced | dopuszczony, jeśli model jest na liście dozwolonych |
-| `SOFTWARE` | cokolwiek innego | **odrzucony**; brak programowego fallbacku |
+| `STRONGBOX` | `attestationSecurityLevel = StrongBox`, `usageCountLimit [405] = 1` w hardwareEnforced | preferowany; dopuszczony po kwalifikacji modelu |
+| `TEE` | `attestationSecurityLevel = TrustedEnvironment`, `usageCountLimit [405] = 1` w hardwareEnforced | dopuszczony po kwalifikacji modelu |
+| `SOFTWARE` | cokolwiek innego | **odrzucony** w sieci produkcyjnej; brak programowego fallbacku |
 | `MOCK` | oddzielny `network_id` sieci testowej | wyłącznie do demonstracji wykrywania konfliktów (§21) |
 
 Flagi systemowe `android.hardware.keystore.single_use_key` / `limited_use_key` są **wskazówką lokalną, nie dowodem**. Test (§6.2) pokazał, że urządzenia mogą nie deklarować flag, a mimo to atestować limit jako egzekwowany sprzętowo. O przyjęciu klucza decyduje wyłącznie atestacja oraz lista dozwolonych modeli w pakiecie zaufania.
 
+**Kwalifikacja modelu i profilu.** Model trafia na listę dozwolonych dla danego profilu (StrongBox lub TEE) dopiero po kwalifikacji, która dla tego profilu potwierdza:
+
+1. wiarygodną atestację `usageCountLimit [405] = 1` w hardwareEnforced,
+2. odrzucenie drugiego podpisu po restarcie urządzenia,
+3. odrzucenie drugiego podpisu po odtworzeniu stanu aplikacji i keybloba,
+4. brak dwóch ważnych podpisów przy równoległych operacjach podpisu.
+
+Sama atestacja i odrzucenie drugiego, sekwencyjnego podpisu **nie dowodzą** pełnej odporności na rollback. Do zakończenia kwalifikacji wyniki testów i wpisy na liście dozwolonych są oznaczone jako **eksperymentalne**, a specyfikacja nie deklaruje udowodnionej odporności. Programowy fallback nie jest dopuszczony w sieci produkcyjnej w żadnym profilu.
+
 ### 6.2 Wyniki testu sprzętu (hardware spike)
+
+> **Status: eksperymentalny.** Kwalifikacja z §6.1 nie jest zakończona dla żadnego modelu ani profilu.
 
 Metoda: `adb shell getprop` / `pm list features` / `service list` oraz aplikacja testowa generująca klucz z `setMaxUsageCount(1)` i atestacją, parsująca rozszerzenie `1.3.6.1.4.1.11129.2.1.17` i sprawdzająca położenie tagu `[405]` oraz odrzucenie drugiego podpisu.
 
@@ -365,9 +376,10 @@ Metoda: `adb shell getprop` / `pm list features` / `service list` oraz aplikacja
 | Flagi `single_use_key` / `limited_use_key` | brak | brak |
 | RKP (`IRemotelyProvisionedComponent`) | obecny | [UZUPEŁNIJ] |
 | `[405]` w hardwareEnforced | ✅ potwierdzone przez zespół | ✅ potwierdzone przez zespół |
-| Drugi podpis odrzucony | ✅ | ✅ |
+| Drugi, sekwencyjny podpis odrzucony | ✅ | ✅ |
+| Kwalifikacja: restart, odtworzenie stanu i keybloba, równoległe podpisy | do wykonania | do wykonania |
 
-**Do potwierdzenia przed deklaracją pełnej odporności:** odtworzenie keybloba i pełnego stanu na urządzeniu z uprawnieniami testowymi, wyścigi równoległych podpisów, generowanie atestacji w trybie samolotowym (seria ≥ 50 kluczy, RKP), pojemność bezpiecznej pamięci na niewykorzystane klucze, czasy generowania i podpisu w StrongBox i TEE.
+**Do wykonania w ramach kwalifikacji (§6.1), osobno dla StrongBox i TEE:** restart urządzenia po zużyciu klucza, odtworzenie keybloba i pełnego stanu na urządzeniu z uprawnieniami testowymi, wyścigi równoległych podpisów. **Pomiary:** generowanie atestacji w trybie samolotowym (seria ≥ 50 kluczy, RKP), pojemność bezpiecznej pamięci na niewykorzystane klucze, czasy generowania i podpisu w StrongBox i TEE.
 
 ### 6.3 Generowanie klucza monety
 
@@ -506,7 +518,7 @@ sequenceDiagram
 ### 8.1 Sesja i oferta
 
 - Odbiorca rozgłasza usługę Nearby; płacący ją wykrywa. Strategia `P2P_POINT_TO_POINT`.
-- Nearby szyfruje kanał i udostępnia token uwierzytelniający połączenia. **Oba ekrany wyświetlają token, użytkownicy porównują go przed akceptacją** (odpowiednik SAS). Sama bliskość radiowa nie dowodzi tożsamości strony.
+- Nearby szyfruje kanał i udostępnia token uwierzytelniający połączenia. **Porównanie tokenu jest obowiązkowe:** oba ekrany wyświetlają token, a aplikacja akceptuje połączenie dopiero po potwierdzeniu zgodności przez użytkownika (odpowiednik SAS); tego kroku nie da się pominąć. Sama bliskość radiowa nie dowodzi tożsamości strony.
 - `session_id = H(C(["OTC/SESSION/v1", nonce_A, nonce_B, auth_token, endpoint_id_A, endpoint_id_B]))`.
 - B generuje świeży klucz po otrzymaniu `nonce_A`. `challenge = H(C(["OTC/KEY/v1", network_id, session_id, role, nonce_A, nonce_B, slot]))`. `role` rozróżnia receiver/change, `slot` — numer generowanego klucza.
 - Oferta zawiera `session_id`, `network_id`, kwotę, nonce, `owner_spki`, `KeyProof`, `receiver_wallet_id` i jest podpisana kluczem portfela B wraz z jego `WalletCert`.
@@ -797,6 +809,28 @@ Każdy komunikat jest związany z sesją. Wznowienie w nowej sesji wymaga podpis
 
 **Nearby Connections:** komunikaty sterujące jako `Payload.fromBytes` (do limitu rozmiaru pojedynczego payloadu bajtowego Nearby); `PAYMENT_PACKAGE` i `TRUST_SYNC` przy większych rozmiarach jako `Payload.fromStream`. Nie projektujemy własnego szyfrowania. Uprawnienia Androida 12+: `BLUETOOTH_SCAN`, `BLUETOOTH_ADVERTISE`, `BLUETOOTH_CONNECT`; Androida 13+: `NEARBY_WIFI_DEVICES`. Nearby jest aktywne tylko na ekranie płatności lub odbioru.
 
+**Interfejs transportu:** protokół monet, weryfikator (§9) i portfel nie zależą od Nearby. Korzystają z interfejsu, który dostarcza uwierzytelnioną sesję (token do obowiązkowego porównania, identyfikatory stron do `session_id`) oraz wysyłanie i odbiór bajtów:
+
+```kotlin
+interface PaymentTransport {
+    suspend fun advertise(): TransportSession   // odbiorca
+    suspend fun discover(): TransportSession    // płacący
+}
+interface TransportSession {
+    val authToken: String                       // wyświetlany na obu ekranach
+    val localEndpointId: String
+    val peerEndpointId: String
+    suspend fun accept(tokenConfirmed: Boolean) // bez potwierdzenia połączenie jest zrywane
+    suspend fun send(bytes: ByteArray)
+    fun incoming(): Flow<ByteArray>
+    suspend fun close()
+}
+```
+
+Nearby Connections jest pierwszą implementacją. Własny BLE, NFC lub inny kanał można dodać bez zmiany mechanizmu płatności, o ile zapewni równoważne uwierzytelnienie sesji.
+
+**Zależność od Google Play services:** Nearby Connections jest częścią Google Play services. Urządzenia bez tych usług (np. telefony bez certyfikacji Google) **nie są obsługiwane w MVP**; wsparcie dla nich wymaga innej implementacji interfejsu transportu.
+
 **NFC (opcjonalnie):** zbliżenie przekazuje identyfikator usługi i `nonce`, żeby przyspieszyć wykrycie urządzenia; nie przenosi płatności.
 
 ---
@@ -879,7 +913,7 @@ Ekrany:
 | Bezpieczny sprzęt | Android Keystore / KeyMint (StrongBox, TEE) | Klucze nieeksportowalne, `setMaxUsageCount(1)` |
 | Atestacja | Android Key Attestation (X.509, rozszerzenie `1.3.6.1.4.1.11129.2.1.17`) | Dowód sprzętowych właściwości klucza i modelu urządzenia |
 | Kryptografia | ECDSA P-256, SHA-256 (`java.security`) | Podpisy wydania, ofert, emisji, pakietu zaufania |
-| Transport offline | Google Play services — Nearby Connections | Szyfrowana sesja P2P przez Bluetooth / Wi-Fi Direct bez Internetu |
+| Transport offline | Google Play services — Nearby Connections, za wymiennym interfejsem transportu (§15) | Szyfrowana sesja P2P przez Bluetooth / Wi-Fi Direct bez Internetu; wymaga Google Play services |
 | NFC (opcjonalnie) | Android NFC | Szybkie rozpoczęcie sesji |
 | Przechowywanie | SQLite [UZUPEŁNIJ: Room / SQLDelight] | UTXO, DAG, outbox, inbox, kolejka rozliczeń |
 | Kodowanie | Prosty format kanoniczny (§4.1) | Deterministyczne identyfikatory i podpisy |
@@ -899,8 +933,8 @@ Ekrany:
 | D4 | Konfigurowalne limity wartości monety i salda portfela; techniczne limity paczki i grafu | Ograniczenie skali szkody i rozmiaru danych | Moneta z dowodem przekraczającym limity techniczne wymaga odświeżenia online |
 | D5 | Certyfikaty portfeli i podpisane oferty | Zamknięty krąg zarejestrowanych uczestników, identyfikacja posiadacza przy konflikcie | Mniejsza prywatność: `wallet_id` widoczne w historii |
 | D6 | Lista dozwolonych modeli w atestacji | Flagi systemowe są niewiarygodne; trwałość zużycia trzeba testować per model | Nowe modele wymagają testu i aktualizacji pakietu zaufania |
-| D7 | Profil TEE dopuszczony obok StrongBox | Oba profile atestują `[405]` sprzętowo; StrongBox bywa wolniejszy | Polityka może zawęzić do StrongBox |
-| D8 | Nearby Connections zamiast własnego BLE GATT + Noise | Szyfrowanie, podział danych i porównanie tokenu bez własnej implementacji | Zależność od Google Play services; Noise jako cel docelowy |
+| D7 | Profil TEE dopuszczony obok StrongBox | Oba profile atestują `[405]` sprzętowo; StrongBox bywa wolniejszy | Każdy model i profil wymaga kwalifikacji (§6.1), do tego czasu wyniki są eksperymentalne; polityka może zawęzić do StrongBox |
+| D8 | Nearby Connections zamiast własnego BLE GATT + Noise | Szyfrowanie, podział danych i porównanie tokenu bez własnej implementacji | Zależność od Google Play services, brak wsparcia na urządzeniach bez tej usługi; transport za wymiennym interfejsem, więc własny BLE, NFC lub Noise można dodać bez zmiany protokołu |
 | D9 | Prosty format kanoniczny zamiast CBOR w MVP | Deterministyczny z konstrukcji, mniej pracy i ryzyka parsera | Migracja do CBOR w kolejnej wersji |
 | D10 | Brak usług w tle; odwołania wędrują przy płatnościach | Oszczędność baterii, ograniczenia Androida | Odwołania docierają z opóźnieniem zależnym od ruchu |
 | D11 | Brak programowego fallbacku | Programowy limit nie chroni przed rollbackiem | Urządzenia bez wsparcia nie mogą uczestniczyć (poza siecią MOCK) |
@@ -919,7 +953,7 @@ app/
   attestation/      # X.509, ASN.1, polityka zaufania
   proof/            # walidacja DAG i limitów
   storage/          # SQLite, outbox/inbox, kolejka rozliczeń
-  transport/        # Nearby Connections, sesje
+  transport/        # interfejs transportu + implementacja Nearby Connections
   settlement/       # klient rozliczeń i pakietu zaufania
 backend/            # serwer emitenta i rozliczeń (NestJS)
 dashboard/          # panel emitenta
@@ -930,7 +964,7 @@ mechanism.md
 
 Kolejność prac:
 
-1. **Test sprzętu** — wykonany dla dwóch telefonów (§6.2); pozostałe testy z §6.2 w miarę czasu.
+1. **Test sprzętu** — wstępny test wykonany dla dwóch telefonów (§6.2, wyniki eksperymentalne); kwalifikacja z §6.1 w miarę czasu.
 2. **Rdzeń:** kodowanie PFK, identyfikatory, wektory testowe, weryfikator atestacji, weryfikator DAG i limitów.
 3. **Emitent:** rejestracja portfela, emisja, pakiet zaufania.
 4. **Portfel:** import emisji, stany, jedno wejście z resztą.
@@ -976,8 +1010,8 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
   - `setDevicePropertiesAttestationIncluded(true)`, odczyt marki i modelu z hardwareEnforced, profile `STRONGBOX` / `TEE`, odwołania certyfikatów i modeli.
   - *Gotowe, gdy:* klucz z modelu spoza listy lub z `[405]` w softwareEnforced jest odrzucany.
 - [ ] **Z8. Transport: Nearby Connections** (§8.1, §15)
-  - `P2P_POINT_TO_POINT`, rozgłaszanie przez odbiorcę, porównanie tokenu na obu ekranach, `session_id` z tokenem, payloady bytes / stream, uprawnienia Androida 12+ i 13+.
-  - *Gotowe, gdy:* pełna sesja `HELLO` → `ACK` działa w trybie samolotowym.
+  - Moduł za interfejsem transportu niezależnym od protokołu monet i weryfikatora; implementacja Nearby: `P2P_POINT_TO_POINT`, rozgłaszanie przez odbiorcę, obowiązkowe porównanie tokenu na obu ekranach, `session_id` z tokenem, payloady bytes / stream, uprawnienia Androida 12+ i 13+.
+  - *Gotowe, gdy:* pełna płatność `HELLO` → `ACK` działa w trybie samolotowym z włączonym Bluetooth i Wi-Fi; połączenia nie da się zaakceptować bez porównania tokenu; protokół i weryfikator nie korzystają bezpośrednio z API Nearby.
 - [ ] **Z9. Kodowanie PFK** (§4.1)
   - Koder i dekoder w Kotlinie (aplikacja) i TypeScripcie (serwer), separatory domen, ścisłe odrzucanie, wspólne wektory testowe dla obu implementacji.
   - *Gotowe, gdy:* identyfikatory liczone w aplikacji i na serwerze są identyczne dla wektorów testowych.
@@ -987,9 +1021,9 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
 - [ ] **Z11. Sieć `MOCK` do demonstracji konfliktu** (§6.1, §21)
   - Osobny `network_id`, klucze programowe, wymuszone podwójne wydanie.
   - *Gotowe, gdy:* `MOCK` nigdy nie jest akceptowany w sieci produkcyjnej demo, a rozliczenie `MOCK` wykrywa konflikt.
-- [ ] **Z12. Test sprzętu: dane Samsunga i brakujące testy** (§6.2)
-  - Uzupełnienie tabeli, atestacja offline (seria ≥ 50 kluczy), pojemność kluczy, czasy, wyścigi.
-  - *Gotowe, gdy:* tabela w §6.2 jest kompletna.
+- [ ] **Z12. Kwalifikacja sprzętu: dane Samsunga i brakujące testy** (§6.1, §6.2)
+  - Uzupełnienie tabeli; dla każdego modelu i profilu (StrongBox, TEE): restart po zużyciu klucza, odtworzenie stanu i keybloba, równoległe podpisy; pomiary: atestacja offline (seria ≥ 50 kluczy), pojemność kluczy, czasy.
+  - *Gotowe, gdy:* tabela w §6.2 jest kompletna, a każdy model i profil ma status kwalifikacji (zakwalifikowany, eksperymentalny lub odrzucony).
 - [ ] **Z13. Interfejs według §18**
   - Ekrany Start, Zapłać, Odbierz, Rozlicz; wysoki kontrast, ciemny motyw, maks. 3 kroki do zapłaty, stan opisany słowem i kolorem.
   - *Gotowe, gdy:* osoba spoza zespołu wykonuje płatność bez instrukcji.
@@ -998,7 +1032,7 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
 
 ## 22. Kryteria akceptacji
 
-- [ ] Dwa zgodne telefony działają z wyłączonym Internetem.
+- [ ] Pełna płatność działa na dwóch zgodnych telefonach w trybie samolotowym z włączonym Bluetooth i Wi-Fi; połączenia nie da się zaakceptować bez porównania tokenu.
 - [ ] Certyfikat potwierdza sprzętowe właściwości klucza i model z listy dozwolonych.
 - [ ] Drugi różny podpis po wykorzystaniu klucza nie powstaje.
 - [ ] Wyścig równoległych operacji nie daje dwóch ważnych podpisów.
@@ -1015,6 +1049,7 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
 - [ ] Awarie w każdym stanie dają przewidywalne zachowanie; UNCERTAIN jest raportowany.
 - [ ] Brak podpisu emitenta uniemożliwia utworzenie ważnej wartości.
 - [ ] Nieudana kwalifikacja urządzenia wyłącza tryb bezpieczny; MOCK ma oddzielny `network_id`.
+- [ ] Każdy model i profil na liście dozwolonych przeszedł kwalifikację z §6.1 albo jest oznaczony jako eksperymentalny.
 
 ---
 
@@ -1027,6 +1062,7 @@ Wdrożenie specyfikacji v0.2 dzieli się na 13 zadań. Każde ma zakres, odpowie
 | Generowanie atestacji offline (RKP) | Do przetestowania seriami w trybie samolotowym |
 | Pojemność bezpiecznej pamięci na niewykorzystane klucze | Do zmierzenia |
 | Atomowe zużycie klucza i zapis podpisu | Brak gwarancji publicznego API |
+| Urządzenia bez Google Play services | Nieobsługiwane w MVP (Nearby); wymagają innej implementacji interfejsu transportu (§15) |
 | Rozrost historii (DAG) | Brak limitu przeskoków; dalsze wydawanie ograniczają limity techniczne (§13). Do rozwiązania: deduplikacja certyfikatów, kompresja, punkty kontrolne; do zmierzenia: liczba przekazań mieszcząca się w limitach |
 | Prywatność | Jawny DAG ujawnia kwoty i `wallet_id`; anonimowość poza zakresem |
 | Emisja i wymienialność | Testowy emitent; prawdziwe środki poza zakresem |
