@@ -354,7 +354,10 @@ class WalletActivity:Activity() {
                     button("Wznów odbiór",target=card) {
                         launchAction("Wznawianie wybranej płatności…") {
                             val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                            useRadio(true){ session->outcome(engine.receiveResume(session,record.txId)) }
+                            useRadio(true){ session->
+                                engine.receiveResume(session,record.txId)
+                                "Odbiór potwierdzony — bez podwójnego zaliczenia."
+                            }
                         }
                     }
                 }
@@ -431,7 +434,10 @@ class WalletActivity:Activity() {
                         if(rec.incoming&&rec.kind=="PAYMENT")button("Wyślij ponownie potwierdzenie",true,card) {
                             launchAction("Odtwarzanie potwierdzenia…") {
                                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                                useRadio(true){session->outcome(engine.receiveResume(session,rec.txId))}
+                                useRadio(true){session->
+                                    engine.receiveResume(session,rec.txId)
+                                    "Potwierdzenie istniejącego odbioru wysłane — bez ponownego zasilenia."
+                                }
                             }
                         }
                     }
@@ -610,7 +616,7 @@ class WalletActivity:Activity() {
         if(c!=null) {
             screen(true)
             text("UnplugPay",28f,bold=true)
-            heading("Dokończ rejestrację","Zapisana konfiguracja portfela testowego")
+            heading("Dokończ rejestrację","OTC-TEST · bez rzeczywistych pieniędzy")
             status=text(message.ifBlank{"Rejestracja wymaga połączenia z emitentem."},18f,muted)
             val card=panel()
             text(c.pseudonym,24f,target=card,bold=true)
@@ -631,6 +637,7 @@ class WalletActivity:Activity() {
         screen(step!=Step.WELCOME)
         text("UnplugPay",28f,bold=true)
         if(step!=Step.WELCOME) {
+            text("OTC-TEST · bez rzeczywistych pieniędzy",14f,muted)
             val index=step.ordinal
             text("Krok "+index+" z 4",16f,muted,bold=true)
             val progress=row()
@@ -850,6 +857,7 @@ class WalletActivity:Activity() {
             val sheet=paymentSheet()
             fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
             text("Połącz telefony",30f,Color.WHITE,sheet.body,true)
+            text("OTC-TEST · bez rzeczywistych pieniędzy",14f,pale,sheet.body)
             text("Porównaj kod na obu ekranach.",18f,pale,sheet.body)
             val card=panel(sheet.body)
             text(token,40f,Color.WHITE,card,true,true)
@@ -866,6 +874,7 @@ class WalletActivity:Activity() {
             val sheet=paymentSheet()
             fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
             text("Potwierdź płatność",30f,Color.WHITE,sheet.body,true)
+            text("OTC-TEST · bez rzeczywistych pieniędzy",14f,pale,sheet.body)
             val card=panel(sheet.body)
             text("Kwota",16f,pale,card)
             text(format(amount)+" OTC-TEST",36f,Color.WHITE,card,true)
@@ -888,6 +897,7 @@ class WalletActivity:Activity() {
             var raw="0"
             fun finish(value:ULong?) {if(c.isActive)c.resume(value);sheet.dialog.dismiss()}
             text(title,30f,Color.WHITE,sheet.body,true)
+            text("OTC-TEST · bez rzeczywistych pieniędzy",14f,pale,sheet.body)
             val display=text("0 OTC-TEST",36f,Color.WHITE,sheet.body,true,true)
             text("Limit: "+format(limit)+" OTC-TEST",16f,pale,sheet.body,center=true)
             val error=text("Podaj dodatnią kwotę.",16f,Color.rgb(255,202,127),sheet.body)
