@@ -47,11 +47,11 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
         } ?: throw IllegalArgumentException("Software attestation")
         require(ASN1Enumerated.getInstance(description.getObjectAt(3)).intValueExact() == profile.securityLevel)
         require(ASN1OctetString.getInstance(description.getObjectAt(4)).octets.contentEquals(expectedChallenge))
+        val usage = UsageLimitParser.classify(description.getObjectAt(6), description.getObjectAt(7))
+        if (usage != UsageLimitEvidence.ATTESTED) throw UsageLimitException(usage)
         val software = tags(description.getObjectAt(6))
         val hardware = tags(description.getObjectAt(7))
         require((software.keys intersect hardware.keys).isEmpty()) { "Ambiguous authorization" }
-        val usage = UsageLimitParser.classify(description.getObjectAt(6), description.getObjectAt(7))
-        if (usage != UsageLimitEvidence.ATTESTED) throw UsageLimitException(usage)
         require(intSet(hardware, 1) == setOf(2)) // SIGN
         require(integer(hardware, 2) == 3 && integer(hardware, 3) == 256) // EC, 256 bits
         require(intSet(hardware, 5) == setOf(4)) // SHA-256
