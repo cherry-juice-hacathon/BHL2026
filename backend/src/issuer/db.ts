@@ -1,6 +1,7 @@
 import {DatabaseSync} from 'node:sqlite';
 import {Config} from './config';
-import {check} from '../protocol/cbor';
+import {check,encode} from '../protocol/cbor';
+import {sha} from '../protocol/crypto';
 export class LedgerDb{
  readonly sql:DatabaseSync;
  constructor(cfg:Config){this.sql=new DatabaseSync(cfg.database);this.sql.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
@@ -28,7 +29,14 @@ export class LedgerDb{
  CREATE TABLE IF NOT EXISTS reports(hash TEXT PRIMARY KEY,wallet TEXT NOT NULL,body BLOB NOT NULL,result BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS issuance(wallet TEXT PRIMARY KEY,total TEXT NOT NULL);
  `);
- this.tx(()=>{for(const [k,v] of [['network',cfg.network.toString('hex')],['issuer',cfg.spki.toString('hex')],['mode',cfg.attestation.mock?'MOCK':'TEST']]){const old=this.get('SELECT v FROM meta WHERE k=?',k);check(!old||old.v===v,'Database belongs to another issuer/network');this.run('INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)',k,v);}});}
+ // Reject silent changes to the historical verification inputs. Revocations are DB rows.
+ const qualification=sha(Buffer.from(JSON.stringify({
+ roots:cfg.attestation.roots.map(r=>sha(r).toString('hex')).sort(),
+ models:cfg.attestation.models.map(m=>JSON.stringify([m.brand,m.model,m.profile,m.newKeys,m.qualified])).sort(),
+ minPatch:cfg.attestation.minPatch,experimental:cfg.attestation.allowExperimental,
+ skew:cfg.attestation.skewSeconds,policy:encode(cfg.policy).toString('hex')
+ }))).toString('hex');
+ this.tx(()=>{for(const [k,v] of [['network',cfg.network.toString('hex')],['issuer',cfg.spki.toString('hex')],['mode',cfg.attestation.mock?'MOCK':'TEST'],['qualification',qualification]]){const old=this.get('SELECT v FROM meta WHERE k=?',k);check(!old||old.v===v,'Database belongs to another issuer/network');this.run('INSERT OR IGNORE INTO meta(k,v) VALUES(?,?)',k,v);}});}
  tx<T>(fn:()=>T):T{this.sql.exec('BEGIN IMMEDIATE');try{const x=fn();this.sql.exec('COMMIT');return x;}catch(e){this.sql.exec('ROLLBACK');throw e;}}
  get(q:string,...v:(string|number|Buffer|null)[]):any{return this.sql.prepare(q).get(...v);}
  all(q:string,...v:(string|number|Buffer|null)[]):any[]{return this.sql.prepare(q).all(...v);}

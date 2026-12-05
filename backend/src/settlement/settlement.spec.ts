@@ -3,12 +3,17 @@ import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {Cbor,at,bin,decode,encode,eq,rec,table,uint} from '../protocol/cbor';
+import {Cbor,arr,at,bin,decode,dict,encode,eq,fields,rec,table,uint} from '../protocol/cbor';
 import {domain,id,names,nonce,sha,sign,walletId,verify} from '../protocol/crypto';
 import {Config} from '../issuer/config';
 import {LedgerDb} from '../issuer/db';
 import {Issuer} from '../issuer/issuer';
 import {Settlement} from './settlement';
+import {Test} from '@nestjs/testing';
+import {raw,json} from 'express';
+import {IssuerController} from '../issuer/issuer.controller';
+import {SettlementController} from './settlement.controller';
+import {AdminController} from '../admin/admin.controller';
 const kp=()=>generateKeyPairSync('ec',{namedCurve:'prime256v1'});
 const spki=(k:KeyObject)=>k.export({format:'der',type:'spki'}) as Buffer;
 const tlv=(tag:Buffer|number,body:Buffer)=>Buffer.concat([typeof tag==='number'?Buffer.from([tag]):tag,body.length<128?Buffer.from([body.length]):body.length<256?Buffer.from([0x81,body.length]):Buffer.from([0x82,body.length>>8,body.length&255]),body]);
@@ -49,8 +54,38 @@ function fixture(){
  const minted=issuer.mint(mintRequest),cid=bin(at(minted,0)),bundle=decode(bin(at(minted,1),1,1048576));
  expect(eq(issuer.mint(mintRequest),minted)).toBe(true);
  const redeem=()=>{const body=rec(1n,network,cid,wid,nonce()),rid=id(names.redeem,body);return rec(body,sign(coin.privateKey,domain('OTC/REDEEM/v1',rid,cid)));};
- const report=(requests:Cbor[])=>{const body=rec(1n,network,cert,bundle,requests,[],1n);const raw=encode(rec(body,sign(wallet.privateKey,domain('OTC/SETTLEMENT/v1',sha(encode(body))))));const h=sha(raw);for(let i=0,n=Math.ceil(raw.length/32768);i<n;i++)settlement.chunk(rec(h,BigInt(i),BigInt(n),raw.subarray(i*32768,(i+1)*32768)));const q=rec(1n,network,wid,h);return rec(q,sign(wallet.privateKey,domain('OTC/SETTLEMENT-QUERY/v1',q)),cert);};
- return {issuer,settlement,redeem,report,cid,wid,pin};
+ const report=(requests:Cbor[],refreshes:Cbor[]=[],graph:Cbor=bundle)=>{const body=rec(1n,network,cert,graph,requests,refreshes,1n);const raw=encode(rec(body,sign(wallet.privateKey,domain('OTC/SETTLEMENT/v1',sha(encode(body))))));const h=sha(raw);for(let i=0,n=Math.ceil(raw.length/32768);i<n;i++)settlement.chunk(rec(h,BigInt(i),BigInt(n),raw.subarray(i*32768,(i+1)*32768)));const q=rec(1n,network,wid,h);return rec(q,sign(wallet.privateKey,domain('OTC/SETTLEMENT-QUERY/v1',q)),cert);};
+ function target(ch:Buffer,owner=wallet,ownerCert=cert,ownerId=wid){
+  const k=kp(),pk=spki(k.publicKey);writeFileSync(join(dir,'target.key'),k.privateKey.export({format:'pem',type:'pkcs8'}));
+  openssl('req','-new','-key','target.key','-out','target.csr','-subj','/CN=MOCK target');
+  const desc=seq(integer(300),enum1,integer(300),enum1,oct(ch),oct(Buffer.alloc(0)),seq(),hw);
+  writeFileSync(join(dir,'target.cnf'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n1.3.6.1.4.1.11129.2.1.17=DER:'+desc.toString('hex')+'\n');
+  openssl('x509','-req','-in','target.csr','-CA','root.pem','-CAkey','root.key','-set_serial',String(++targetSerial),'-days','2','-extfile','target.cnf','-outform','DER','-out','target.der');
+  const leaf=readFileSync(join(dir,'target.der')),p=rec(pk,[sha(leaf),sha(root)],ch),pid=id(names.proof,p),bb=rec(1n,network,pk,pid,ownerId,ch),binding=rec(bb,sign(owner.privateKey,domain('OTC/BIND/v1',bb)));
+  return {k,pk,p,pid,binding,leaf,ownerCert,ownerId};
+ }
+ let targetSerial=2;
+ function refresh(wrongChallenge=false){
+  const n=nonce(),ch=id('OTC/REFRESH-KEY/v1',network,cid,n),t=target(wrongChallenge?nonce():ch);
+  const b=rec(1n,network,cid,t.pk,t.p,t.binding,n),rid=id(names.refresh,b),req=rec(b,sign(coin.privateKey,domain('OTC/REFRESH/v1',rid,cid)));
+  const m=fields(bundle,8).map(dict);m[3].set(t.pid.toString('hex'),t.p);m[4].set(sha(t.leaf).toString('hex'),t.leaf);m[5].set(t.pid.toString('hex'),t.binding);
+  return {req,graph:rec(...m.map(table)),rid};
+ }
+ function conflictingTx(){
+  const receiver=kp(),rp=spki(receiver.publicKey),rwid=walletId(rp),rc=bin(at(issuer.registrationChallenge(rec(network,rp,'mock receiver')),0));
+  const rcert=at(issuer.register(rec(network,rp,'mock receiver',rc,sign(receiver.privateKey,domain('OTC/REGISTER/v1',rc,rp)))),0);
+  const m=fields(bundle,8).map(dict),policy=id(names.policy,cfg.policy),ids:Buffer[]=[];
+  m[6].set(rwid.toString('hex'),rcert);
+  for(let i=0;i<2;i++){
+   const t=target(nonce(),receiver,rcert,rwid),ob=rec(1n,network,nonce(),amount,nonce(),t.pk,t.pid,rwid),oid=id(names.offer,ob),offer=rec(ob,rcert,sign(receiver.privateKey,domain('OTC/OFFER-SIGN/v1',oid)));
+   const txBody=rec(1n,network,'OTC-TEST',oid,nonce(),policy,[cid],[rec(amount,t.pk,t.pid,rwid)]),txid=id(names.tx,txBody);
+   const tx=rec(txBody,[rec(cid,sign(coin.privateKey,domain('OTC/SPEND/v1',txid,cid)))]);
+   m[1].set(txid.toString('hex'),tx);m[2].set(oid.toString('hex'),offer);m[3].set(t.pid.toString('hex'),t.p);m[4].set(sha(t.leaf).toString('hex'),t.leaf);m[5].set(t.pid.toString('hex'),t.binding);ids.push(id('OTC/OUT/v1',txid,0n));
+  }
+  return {graph:rec(...m.map(table)),ids};
+ }
+ return {issuer,settlement,redeem,report,cid,wid,pin,cert,network,refresh,conflictingTx};
+
 }
 test('isolated MOCK: two valid spends in one report block both, quarantine and revoke',()=>{
  const f=fixture(),query=f.report([f.redeem(),f.redeem()]),result=f.settlement.result(query),body=at(result,0);
@@ -66,4 +101,39 @@ test('late conflict never repeats or reverses original successful redemption',()
  const f=fixture(),q=f.report([f.redeem()]),original=f.settlement.result(q);expect(uint(at((at(at(original,0),4) as Cbor[])[0],3))).toBe(1n);
  const later=f.settlement.result(f.report([f.redeem()]));expect(uint(at((at(at(later,0),4) as Cbor[])[0],3))).toBe(2n);
  expect(eq(at(at(f.settlement.result(q),0),4),at(at(original,0),4))).toBe(true);
+},30000);
+
+test('refresh preserves value; later conflict quarantines refreshed descendant',()=>{
+ const f=fixture(),refresh=f.refresh(),q=f.report([],[refresh.req],refresh.graph),response=f.settlement.result(q),entry=arr(at(at(response,0),4))[0];
+ expect(uint(at(entry,3))).toBe(1n);const mintBundle=decode(bin(at(entry,4),1,1048576));const mint=[...dict(at(mintBundle,0)).values()][0],body=at(mint,0);
+ expect(uint(at(body,5))).toBe(2n);expect(bin(at(body,6))).toEqual(f.cid);expect(uint(at(arr(at(body,8))[0],0))).toBe(10000n);
+ const refreshed=db.get('SELECT child FROM links WHERE parent=?',f.cid.toString('hex')).child;
+ const later=f.settlement.result(f.report([f.redeem()]));expect(uint(at(arr(at(at(later,0),4))[0],3))).toBe(2n);
+ expect(db.get('SELECT coin FROM quarantine WHERE coin=?',refreshed)).toBeDefined();
+ expect(eq(at(at(f.settlement.result(q),0),4),at(at(response,0),4))).toBe(true);
+},30000);
+test('valid old signature with invalid refresh target is recorded as a spend',()=>{
+ const f=fixture(),refresh=f.refresh(true),result=f.settlement.result(f.report([],[refresh.req],refresh.graph));
+ expect(uint(at(arr(at(at(result,0),4))[0],3))).toBe(2n);
+ expect(db.get('SELECT spend FROM spends WHERE coin=?',f.cid.toString('hex')).spend).toBe(refresh.rid.toString('hex'));
+},30000);
+test('two signed offline transactions quarantine both output branches',()=>{
+ const f=fixture(),conflict=f.conflictingTx();f.settlement.result(f.report([],[],conflict.graph));
+ expect(db.get('SELECT COUNT(*) AS n FROM conflict_spends').n).toBe(1);
+ for(const cid of conflict.ids)expect(db.get('SELECT coin FROM quarantine WHERE coin=?',cid.toString('hex'))).toBeDefined();
+},30000);
+test('HTTP returns real CBOR and admin rejects unauthenticated access',async()=>{
+ const f=fixture();const module=await Test.createTestingModule({controllers:[IssuerController,SettlementController,AdminController],providers:[{provide:Issuer,useValue:f.issuer},{provide:Settlement,useValue:f.settlement}]}).compile();
+ const app=module.createNestApplication({bodyParser:false,logger:false});
+ app.use(raw({type:'application/cbor',limit:'1mb'}));app.use(json({type:'application/json',limit:'16kb'}));
+ try{
+  await app.listen(0,'127.0.0.1');const url=await app.getUrl();
+  const wallet=kp(),pk=spki(wallet.publicKey);const res=await fetch(url+'/v1/wallet/challenge',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(rec(f.network,pk,'HTTP mock')))});
+  expect(res.status).toBe(201);expect(res.headers.get('content-type')).toContain('application/cbor');
+  const challenge=bin(at(decode(Buffer.from(await res.arrayBuffer())),0));
+  const registered=await fetch(url+'/v1/wallet/register',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(rec(f.network,pk,'HTTP mock',challenge,sign(wallet.privateKey,domain('OTC/REGISTER/v1',challenge,pk)))))});
+  expect(registered.status).toBe(201);const reply=decode(Buffer.from(await registered.arrayBuffer()));expect(f.issuer.walletCert(at(reply,0))).toBe(walletId(pk).toString('hex'));
+  expect((await fetch(url+'/v1/admin/summary')).status).toBe(401);
+  const summary=await fetch(url+'/v1/admin/summary',{headers:{authorization:'Bearer '+f.issuer.cfg.adminToken}});expect(summary.status).toBe(200);expect((await summary.json()).mode).toBe('MOCK');
+ }finally{await app.close();}
 },30000);

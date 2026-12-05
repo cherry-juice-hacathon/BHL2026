@@ -58,8 +58,12 @@ export class Issuer{
  createMint(out:Cbor,fragment:Cbor,h:Hardware,old?:Buffer){const signed=this.policy(),pol=id(names.policy,at(signed,0)),body=rec(1n,this.network,'OTC-TEST',sha(this.cfg.spki),nonce(),old?2n:1n,old??Buffer.alloc(32),pol,[out]);const mid=id(names.mint,body),mint=rec(body,sign(this.cfg.key,domain('OTC/MINT-SIGN/v1',mid)));const key=sha(bin(at(out,1),1,512)).toString('hex');
  check(!this.db.get('SELECT 1 FROM coins WHERE key_id=?',key),'Reused issuance key');this.db.run('INSERT INTO issuer_keys VALUES(?,?)',key,mid.toString('hex'));this.storeNode(mid.toString('hex'),'MINT',mint);const cid=this.storeCoin(mid,0,out,h);
  if(old)this.db.run('INSERT OR IGNORE INTO links VALUES(?,?)',old.toString('hex'),cid);
- const maps=fields(fragment,8).map(dict);maps[0]=new Map([[mid.toString('hex'),mint]]);maps[1]=new Map();maps[7].set(pol.toString('hex'),signed);
- return {coin:Buffer.from(cid,'hex'),bundle:encode(rec(...maps.map(table)))};}
+ const maps=fields(fragment,8).map(dict),pid=hex(at(out,2)),wid=hex(at(out,3));
+ const proof=maps[3].get(pid)!;const chain=arr(at(proof,1)).map(x=>[hex(x),maps[4].get(hex(x))!] as [string,Cbor]);
+ const result=rec(table(new Map([[mid.toString('hex'),mint]])),table(new Map()),table(new Map()),
+ table(new Map([[pid,proof]])),table(new Map(chain)),table(new Map([[pid,maps[5].get(pid)!]])),
+ table(new Map([[wid,maps[6].get(wid)!]])),table(new Map([[pol.toString('hex'),signed]])));
+ return {coin:Buffer.from(cid,'hex'),bundle:encode(result)};}
  mint(v:Cbor){const [body,sig]=fields(v,2),[net,wallet,request,amount,challenge,out,fragmentRaw,cert]=fields(body,8);check(bin(net).equals(this.network));const rid=hex(request),a=uint(amount,true),w=hex(wallet),raw=encode(v);verify(bin(at(cert,2),1,512),domain('OTC/MINT-REQUEST/v1',body),bin(sig,8,72));
  return this.db.tx(()=>{check(this.registered(cert,false)===w);const req=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);check(req&&req.amount===a.toString()&&bytes(req.challenge).equals(bin(challenge)));
  if(req.result){check(bytes(req.body).equals(raw),'Different request with same ID');return decode(bytes(req.result));}

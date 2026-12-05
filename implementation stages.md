@@ -27,12 +27,12 @@ The tracker describes code present in this revision, including the current PR. *
 | Stage | Status | Implemented | To implement |
 |---|---|---|---|
 | B0. NestJS | Partial | Health endpoint | CI, deployment configuration |
-| B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Execute tests and Android interoperability |
-| B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Hardware fixtures, deployment, tests, interoperability |
-| B3. Settlement | Partial | Historical graph verification, durable bounded chunk upload, atomic spend/conflict registration, descendant quarantine, redeem/refresh and signed results | Run tests, dispute status in response, independent evidence fixtures, historical qualification archive |
+| B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Shared vector tests passed in CI; complete cross-platform interoperability |
+| B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Synthetic issuance passed in CI; physical fixtures, deployment, interoperability |
+| B3. Settlement | Partial | Historical graph verification, durable bounded chunk upload, atomic spend/conflict registration, descendant quarantine, redeem/refresh and signed results | Initial conflict tests passed; expanded HTTP/DAG/refresh fixtures pending CI, dispute response and historical configuration migration |
 | B4. Dashboard API and demo | Partial | Bearer admin audit/revocation endpoints, durable events, separated MOCK fixture and conflict tests, backend CI | Web dashboard, Android MOCK flow, deployment and verification |
 
-**Next backend stage:** build and test full stack; fix any CI failures and run Android interoperability/device demo.
+**Next backend stage:** verify expanded backend tests, then integrate with Android and run physical device demo.
 
 ## Specification tasks (all project components)
 
@@ -59,7 +59,7 @@ Backend: NestJS, health, protocol and crypto foundation; issuer registration, is
 
 ## Verification and blockers
 
-- Backend CI configured for Node 22, build and Jest; no results confirmed yet. Android build, JVM and SQLite instrumentation test execution not confirmed for this PR. Run `gradle :app:testDebugUnitTest :app:assembleDebug` and `gradle :app:connectedDebugAndroidTest` with JDK 17, SDK 35 and Gradle 8.9.
+- Backend CI run [47568896693](https://github.com/cherry-juice-hacathon/BHL2026/actions/runs/47568896693) passed build and all 5 initial tests (2 suites). Expanded fixtures added; final commit needs CI. Android build, JVM and SQLite instrumentation test execution not confirmed for this PR. Run `gradle :app:testDebugUnitTest :app:assembleDebug` and `gradle :app:connectedDebugAndroidTest` with JDK 17, SDK 35 and Gradle 8.9.
 - No model has completed full hardware qualification according to §6.2. Test authentication, single-use, concurrent signing, restart, keyblob rollback and offline provisioning on actual devices.
 - Agree WalletCert signing domain/body, issuer ID, challenge role/slot and hardware profile wire encoding with backend. Cross-platform CBOR/ECDSA vectors remain open.
 - No complete offline payment flow or settlement demonstration is verified yet. Keep the demo experimental and OTC-TEST only.
