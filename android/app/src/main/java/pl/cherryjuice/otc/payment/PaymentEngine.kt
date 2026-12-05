@@ -157,6 +157,14 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         PaymentOutcome.Received(rec.coinId)
     }
 
+    /** Explicit retry of a known incoming transfer; never accepts a different START or RESUME. */
+    suspend fun receiveResume(transport:TransportSession,expectedTxId:Bytes):PaymentOutcome=withContext(Dispatchers.IO) {
+        val s=AuthenticatedSession.open(transport,runtime,false,profile.securityLevel,::sign)
+        val (initial,_)=s.receive()
+        require(initial.type==Message.RESUME) { "Oczekiwano wznowienia wybranej płatności" }
+        resumeIncoming(s,initial.fields,expectedTxId)
+    }
+
     suspend fun retry(transport:TransportSession,pending:PendingDelivery):PaymentOutcome=withContext(Dispatchers.IO) {
         val s=AuthenticatedSession.open(transport,runtime,true,profile.securityLevel,::sign)
         require(s.peerId==pending.peer)
@@ -175,11 +183,12 @@ class PaymentEngine(private val context:Context,private val runtime:WalletRuntim
         acceptAck(s,pending,ack)
         PaymentOutcome.Delivered(pending.txId)
     }
-    private suspend fun resumeIncoming(s:AuthenticatedSession,fields:List<Cbor>):PaymentOutcome {
+    private suspend fun resumeIncoming(s:AuthenticatedSession,fields:List<Cbor>,expectedTxId:Bytes?=null):PaymentOutcome {
         val rb=ProtocolSchema.validate(ProtocolSchema.Type.RESUME_BODY,fields[0])
         require(rb[1].bytesValue()==runtime.config.networkId && rb[2].bytesValue()==s.id &&
             rb[6].bytesValue()==s.peerId && rb[7].bytesValue()==runtime.identity.walletId)
         val original=rb[3].bytesValue();val txid=rb[4].bytesValue();val coin=rb[5].bytesValue()
+        require(expectedTxId==null || txid==expectedTxId) { "Inna płatność niż wybrana do wznowienia" }
         require(coin==ProtocolIds.coinId(txid,0uL))
         s.verifyPeer(ProtocolIds.resumeMessage(runtime.config.networkId,s.id,original,txid,coin,s.peerId,
             runtime.identity.walletId),fields[1].bytesValue())
