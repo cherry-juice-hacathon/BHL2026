@@ -318,6 +318,14 @@ class WalletRepository internal constructor(
         val transfer=d.one("SELECT peer,state FROM transfers WHERE id=?",txId.hex()) { it.getString(0).idBytes() to it.getString(1) }
             ?: error("Unknown transfer")
         require(transfer.first !in t.revokedWallets && transfer.second in setOf("PREPARED","SIGNING"))
+        val prepared=d.one("SELECT body,bundle,expected FROM transfers WHERE id=?",txId.hex()) {
+            Triple(it.getBlob(0),it.getBlob(1),it.getBlob(2))
+        } ?: error("Missing immutable intent")
+        val graph=verifier.prepare(prepared.second,prepared.first,expectedFrom(prepared.third),t)
+        require(graph.txId==txId && graph.payer==walletId)
+        require((graph.coins.keys+graph.inputIds).none { it in t.quarantinedCoins || locallyQuarantined(d,it) })
+        val known=spends(d)
+        require(graph.signedSpends.none { known[it.coinId]?.txId?.let { prior -> prior!=it.txId }==true })
         val local=coins(d).single { it.coin.coinId==coinId }
         requireLocalKey(local.alias,local.coin.output.ownerSpki)
         check(d.setState("transfer_inputs","SIGNING","tx_id=? AND coin_id=? AND state='PREPARED'",txId.hex(),coinId.hex())==1)
@@ -335,6 +343,7 @@ class WalletRepository internal constructor(
         check(d.setState("coins","SIGNATURE_SAVED","id=? AND tx_id=? AND state IN ('SIGNING','UNCERTAIN')",ticket.coinId.hex(),ticket.txId.hex())==1)
         if(d.one("SELECT 1 FROM transfer_inputs WHERE tx_id=? AND state IN ('UNCERTAIN','LOST')",ticket.txId.hex()) { true }!=true)
             d.setState("transfers","SIGNING","id=?",ticket.txId.hex())
+        Unit
     }
     fun signingFailed(ticket:SigningTicket,lost:Boolean=false)=db.write { d ->
         val state=if(lost) "LOST" else "UNCERTAIN"
