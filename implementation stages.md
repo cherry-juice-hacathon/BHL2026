@@ -90,3 +90,5 @@ Every implementation PR must update **Implemented** and **To implement** separat
 - Secondary Android screen refinement: Penpot 02–12 references; gradient headers, white rounded sheets, activity filters and expandable history details, action tiles, real discovery status, keypad and confirmation states. Existing wallet operations and security checks retained. Android CI and physical visual parity pending.
 
 - PR #34 branding: original ui-design SVG path geometry converted to native VectorDrawable with even-odd fill; adaptive launcher with original foreground and white background; dark-surface wordmark/mark variant (ink changed to white only). Previous CI failed at dependency resolution (Maven Central HTTP 429), not at compile/test; repeat required. Original branding CI 47599937009 passed; integration with current main requires a fresh run. Physical icon/screen appearance pending.
+
+- Device compatibility endpoint: disposable challenge, fresh issuer policy, single-use challenge, no wallet insertion. Backend CI and Android integration pending.

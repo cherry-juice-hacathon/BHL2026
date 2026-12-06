@@ -257,7 +257,23 @@ test('demo reset requires opt-in, authenticated session, CSRF, explicit phrase a
  expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(1);
 },30000);
 
-test('qualified model registers and mints; replay does not add a wallet',()=>{
+test('compatibility checks fresh policy without creating wallets and consumes challenges',()=>{
+  const f=fixture(),before=db.get('SELECT COUNT(*) AS n FROM wallets').n;
+  const w=kp(),p=spki(w.publicKey),name='device-compatibility';
+  const probe=(brand='fixture',model='mock',wrong=false)=>{
+   const ch=bin(at(f.issuer.registrationChallenge(rec(f.network,p,name)),0));
+   const evidence=at(at(f.registrationRequest(w,name,ch,brand,model,wrong?nonce():ch),0),4);
+   return rec(f.network,p,ch,[evidence]);
+  };
+  const yes=probe();expect(uint(at(f.issuer.deviceCompatibility(yes),0))).toBe(1n);
+  expect(()=>f.issuer.deviceCompatibility(yes)).toThrow('Invalid compatibility challenge');
+  expect(uint(at(f.issuer.deviceCompatibility(probe('unknown','unknown')),0))).toBe(0n);
+  expect(uint(at(f.issuer.deviceCompatibility(probe('fixture','mock',true)),0))).toBe(0n);
+  const c=bin(at(f.issuer.registrationChallenge(rec(f.network,p,name)),0));
+  expect(uint(at(f.issuer.deviceCompatibility(rec(f.network,p,c,[])),0))).toBe(0n);
+  expect(db.get('SELECT COUNT(*) AS n FROM wallets').n).toBe(before);
+ });
+ test('qualified model registers and mints; replay does not add a wallet',()=>{
  const f=fixture();
  expect(db.get('SELECT COUNT(*) AS n FROM wallets').n).toBe(1);
  expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(1);

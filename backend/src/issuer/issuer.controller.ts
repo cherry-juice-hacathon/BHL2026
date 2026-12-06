@@ -7,6 +7,7 @@ export function binary(body:unknown,fn:(v:Cbor)=>Cbor):StreamableFile{try{check(
 export class IssuerController{
  constructor(private readonly issuer:Issuer){}
  @Post('wallet/challenge') @Header('Content-Type','application/cbor') challenge(@Body() body:unknown){return binary(body,v=>this.issuer.registrationChallenge(v));}
+ @Post('device/compatibility') @Header('Content-Type','application/cbor') compatibility(@Body() body:unknown){return binary(body,v=>this.issuer.deviceCompatibility(v));}
  @Post('wallet/register') @Header('Content-Type','application/cbor') register(@Body() body:unknown){return binary(body,v=>this.issuer.register(v));}
  @Post('mint/challenge') @Header('Content-Type','application/cbor') mintChallenge(@Body() body:unknown){return binary(body,v=>this.issuer.mintChallenge(v));}
  @Post('mint') @Header('Content-Type','application/cbor') mint(@Body() body:unknown){return binary(body,v=>this.issuer.mint(v));}
