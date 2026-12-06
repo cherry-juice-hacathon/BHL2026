@@ -417,6 +417,7 @@ test('historical coin reference blocks deletion independently of registration',(
 },30000);
 
 test('PayU checkout permits exactly the two HTTPS sandbox origins',()=>{
+ fixture(); // This suite's shared afterEach closes the per-test ledger.
  expect(sandboxCheckoutUrl('https://merch-prod.snd.payu.com/pay/?orderId=TEST')).toBe('https://merch-prod.snd.payu.com/pay/?orderId=TEST');
  expect(sandboxCheckoutUrl('https://secure.snd.payu.com/pay/')).toBe('https://secure.snd.payu.com/pay/');
  for(const url of ['https://merch-prod.payu.com/pay','http://merch-prod.snd.payu.com/pay','https://merch-prod.snd.payu.com.evil.test/pay','https://merch-prod.snd.payu.com:444/pay','https://attacker@merch-prod.snd.payu.com/pay'])expect(()=>sandboxCheckoutUrl(url)).toThrow();
