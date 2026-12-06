@@ -5,6 +5,7 @@ import {Der,der,expect,extensions,integer,oid} from './der';
 export type UsageMode='hardware'|'software';
 export interface ModelRule{brand:string;model:string;profile:number;newKeys:boolean;qualified:boolean;revoked?:boolean;usageLimit:UsageMode}
 export interface AttestationConfig{roots:Buffer[];models:ModelRule[];minPatch:number;allowExperimental:boolean;skewSeconds:number;mock:boolean}
+export interface AttestedVariant{brand:string;model:string;profile:number;usageLimit:UsageMode}
 export interface Hardware{brand:string;model:string;profile:number;serials:string[];experimental:boolean;usageLimit:UsageMode}
 export type AttestationPolicyCode='MODEL_NOT_LISTED'|'MODEL_NOT_QUALIFIED'|'NEW_KEYS_DISABLED'|'MODEL_REVOKED'|'CERTIFICATE_REVOKED'|'ATTESTATION_INVALID'|'ATTESTATION_REQUIRED';
 export class IssuerAttestationError extends Error {
@@ -15,7 +16,7 @@ const allowedCritical=new Set(['2.5.29.15','2.5.29.19','2.5.29.14','2.5.29.35'])
 const constraints=new Set(['2.5.29.30','2.5.29.33','2.5.29.36','2.5.29.54']);
 const sigs=new Set(['1.2.840.10045.4.3.2','1.2.840.10045.4.3.3','1.2.840.10045.4.3.4','1.2.840.113549.1.1.11','1.2.840.113549.1.1.12','1.2.840.113549.1.1.13']);
 function tags(n:Der){const m=new Map<number,Der>();for(const t of expect(n,16,true).children){check(t.cls===2&&t.constructed&&t.children.length===1&&!m.has(t.tag));m.set(t.tag,t.children[0]);}return m;}
-export function attest(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer,cfg:AttestationConfig,fresh:boolean):Hardware{
+export function attest(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer,cfg:AttestationConfig,fresh:boolean,observe?:(variant:AttestedVariant)=>void):Hardware{
  const spki=bin(at(proof,0),1,512);pub(spki);check(bin(at(proof,2)).equals(challenge));
  const hashes=arr(at(proof,1),1,32).map(x=>bin(x));
  const raw=hashes.map(h=>{const b=bin(certs.get(h.toString('hex'))!,1,32768);check(sha(b).equals(h));return b;});
@@ -44,7 +45,7 @@ export function attest(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer,cfg:At
  const limit=hw.get(405)??sw.get(405);check(limit&&integer(limit)===1n,'Invalid or missing usageCountLimit');const usageLimit=hw.has(405)?'hardware':'software';only(1,2n);only(5,4n);check(num(2)===3n&&num(3)===256n&&num(10)===1n&&num(702)===0n);
  const boot=expect(hw.get(704)!,16,true).children;check(boot.length>=3&&boot.length<=4&&expect(boot[1],1).data.equals(Buffer.from([255]))&&integer(boot[2],10)===0n);
  const text=(i:number)=>{const b=expect(hw.get(i)!,4).data;check(b.length>0&&b.length<=256);return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);};
- const brand=text(710),model=text(717);check(num(706)>=BigInt(cfg.minPatch));
+ const brand=text(710),model=text(717);observe?.({brand,model,profile,usageLimit});check(num(706)>=BigInt(cfg.minPatch));
  const rule=cfg.models.find(r=>r.brand===brand&&r.model===model&&r.profile===profile&&r.usageLimit===usageLimit);
  if(fresh&&rule?.revoked)throw new IssuerAttestationError('MODEL_REVOKED');
  if(!rule)throw new IssuerAttestationError('MODEL_NOT_LISTED');
