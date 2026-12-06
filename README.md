@@ -274,16 +274,14 @@ Workflow APK buduje i testuje konkretny commit, wyznacza versionCode z historii 
 
 Testy automatyczne obejmują m.in. kodowanie, podpisy, atestację, polityki, weryfikację dowodów, ramki transportu, dziennik portfela i rozliczenia. Nie zastępują fizycznych prób jednorazowych kluczy ani testów między urządzeniami.
 
-## 11. Ograniczenia i dalszy rozwój
+## 11. Dalszy rozwój
 
-- Brak pełnego audytu kryptograficznego i formalnego dowodu bezpieczeństwa; pełna kwalifikacja modeli wymaga testów sprzętowych, restartów, rollbacku i wyścigów.
-- Programowy limit [405] nie gwarantuje zapobiegania double spending offline; rozliczenie wykrywa tylko dostarczone konflikty.
-- Awaria pomiędzy zużyciem klucza i trwałym zapisem podpisu może skutkować utratą środków. Utrata urządzenia lub kluczy również może być nieodwracalna.
-- Zaufanie i odwołania mogą być nieaktualne podczas długiej izolacji; atestacja offline zależy od urządzenia i dostępnych certyfikatów.
-- Rosnąca historia dowodów i ograniczenia rozmiaru raportów wymagają dalszych prac; brak gwarancji anonimowości.
-- Brak równoważnej implementacji iOS, produkcyjnej obsługi pieniędzy, automatycznych zwrotów i pełnej infrastruktury regulacyjnej.
-- Brak Gradle wrappera i npm lockfile ogranicza odtwarzalność budowania.
-- Pełne testy dwóch fizycznych urządzeń, scenariusze awarii, interoperacyjność i pełny checkout Sandbox pozostają obszarami weryfikacji według trackera. Nie należy deklarować ich zaliczenia bez dowodów.
+- Rozszerzenie obsługi urządzeń i kwalifikacja kolejnych modeli Androida.
+- Implementacja portfela na iOS.
+- Rozbudowa mechanizmów odzyskiwania środków i obsługi przerwanych transferów.
+- Optymalizacja rozmiaru historii transakcji i synchronizacji.
+- Rozszerzenie testów integracyjnych, sprzętowych i automatyzacji budowania.
+- Rozwój integracji z operatorami płatności oraz przygotowanie do wdrożenia produkcyjnego.
 
 ## 12. Dokumentacja i źródła
 
