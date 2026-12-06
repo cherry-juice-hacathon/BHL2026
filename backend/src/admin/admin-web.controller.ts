@@ -1,4 +1,4 @@
-import {applyDecorators,Body,Controller,Get,Post,Param,Query,Headers,Res,Header,HttpCode,BadRequestException,ForbiddenException,StreamableFile,NotFoundException} from '@nestjs/common';
+import {applyDecorators,Body,Controller,Get,Post,Param,Query,Headers,Res,Header,HttpCode,BadRequestException,ConflictException,ForbiddenException,StreamableFile,NotFoundException} from '@nestjs/common';
 import type {Response} from 'express';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -41,7 +41,7 @@ export class AdminWebController {
    case 'events':return this.admin.events(this.bearer,after||'0').map(x=>({...x,note:this.note('events',String(x.id))}));
    case 'reports':return d.all('SELECT hash,wallet,length(body) AS bytes,length(result) AS resultBytes FROM reports WHERE hash>? ORDER BY hash LIMIT 100',after).map(x=>({...x,note:this.note('reports',x.hash)}));
    case 'settlements':return d.all('SELECT id,kind,coin,wallet FROM online_results WHERE id>? ORDER BY id LIMIT 100',after).map(x=>({...x,note:this.note('settlements',x.id)}));
-   case 'models':return this.issuer.modelVariants().map(m=>({...m,eligible:(m.qualified||this.issuer.cfg.attestation.allowExperimental)&&m.newKeys&&!m.revoked}));
+   case 'models':return this.issuer.modelVariants().map(m=>({...m,eligible:(m.qualified||this.issuer.cfg.attestation.allowExperimental)&&m.newKeys&&!m.revoked,deleteBlock:this.issuer.variantDeleteBlock(m)}));
    case 'registrations':return d.all('SELECT challenge,name,expires,used FROM registration WHERE challenge>? ORDER BY challenge LIMIT 100',after);
    case 'serials':return d.all('SELECT serial FROM revoked_serials WHERE serial>? ORDER BY serial LIMIT 100',after).map(x=>({...x,note:this.note('serials',x.serial)}));
    default:throw new NotFoundException();
@@ -62,7 +62,14 @@ export class AdminWebController {
    if(b.action==='revoke'){const kind=b.kind;if(kind==='wallet')return this.admin.revoke(this.bearer,{kind,wallet:b.wallet});if(kind==='serial')return this.admin.revoke(this.bearer,{kind,serial:b.serial});if(kind==='model')return this.admin.revoke(this.bearer,{kind,brand:b.brand,model:b.model,profile:b.profile,usageLimit:b.usageLimit});throw Error();}
    return d.tx(()=>{
     let event:Record<string,unknown>;
-    if(b.action==='variant_save'||b.action==='variant_archive'){
+    if(b.action==='variant_delete'){
+     const brand=b.brand,model=b.model,profile=b.profile,usage=b.usageLimit;
+     check(typeof brand==='string'&&typeof model==='string'&&(profile===1||profile===2)&&(usage==='hardware'||usage==='software'));
+     const block=this.issuer.variantDeleteBlock({brand,model,profile,usageLimit:usage});
+     if(block!==null)throw new ConflictException({code:'VARIANT_DELETE_BLOCKED',message:'Variant cannot be deleted',reason:block});
+     check(Number(d.run('DELETE FROM model_variants WHERE brand=? AND model=? AND profile=? AND usage=?',brand,model,profile,usage).changes)===1);
+     event={action:b.action,brand,model,profile,usageLimit:usage};
+    }else if(b.action==='variant_save'||b.action==='variant_archive'){
      const brand=b.brand,model=b.model,profile=b.profile,usage=b.usageLimit;
      check(typeof brand==='string'&&typeof model==='string'&&brand.trim()===brand&&model.trim()===model&&Buffer.byteLength(brand)>0&&Buffer.byteLength(brand)<=128&&Buffer.byteLength(model)>0&&Buffer.byteLength(model)<=128&&!/[\x00-\x1f\x7f]/.test(brand+model)&&(profile===1||profile===2)&&(usage==='hardware'||usage==='software'));
      const old=this.issuer.modelVariants().find(m=>m.brand===brand&&m.model===model&&m.profile===profile&&m.usageLimit===usage);
@@ -101,9 +108,9 @@ export class AdminWebController {
     }else if(b.action==='publish_trust'){event={action:'publish_trust'};}
     else throw Error();
     d.run('INSERT INTO outbox(kind,body,created) VALUES(?,?,?)','ADMIN_ACTION',JSON.stringify(event),now());
-    if(['variant_save','variant_archive','quarantine','publish_trust'].includes(String(b.action)))this.issuer.publishTrust();
+    if(['variant_save','variant_archive','variant_delete','quarantine','publish_trust'].includes(String(b.action)))this.issuer.publishTrust();
     return {ok:true,trustVersion:d.get('SELECT MAX(version) AS n FROM trust').n};
    });
-  }catch{throw new BadRequestException('Operation rejected by issuer policy');}
+  }catch(e){if(e instanceof ConflictException)throw e;throw new BadRequestException('Operation rejected by issuer policy');}
  }
 }
