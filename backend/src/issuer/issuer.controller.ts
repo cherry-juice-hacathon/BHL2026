@@ -8,7 +8,8 @@ export class IssuerController{
  constructor(private readonly issuer:Issuer){}
  private registration(stage:string,body:unknown,fn:(v:Cbor,audit:RegistrationAudit)=>Cbor):StreamableFile{
   const audit:RegistrationAudit={};
-  return binary(body,v=>{try{const result=fn(v,audit);this.issuer.logRegistration(stage,'SUCCESS',stage==='CHALLENGE'?'CHALLENGE_ISSUED':'REGISTERED',audit);return result;}catch(e){this.issuer.logRegistration(stage,'REJECTED',e instanceof IssuerAttestationError?e.code:audit.reason??'INVALID_REQUEST',audit);throw e;}});
+  let decoded=false;
+  try{return binary(body,v=>{decoded=true;try{const result=fn(v,audit);this.issuer.logRegistration(stage,'SUCCESS',stage==='CHALLENGE'?'CHALLENGE_ISSUED':'REGISTERED',audit);return result;}catch(e){this.issuer.logRegistration(stage,'REJECTED',e instanceof IssuerAttestationError?e.code:audit.reason??'INVALID_REQUEST',audit);throw e;}});}catch(e){if(!decoded)this.issuer.logRegistration(stage,'REJECTED','INVALID_REQUEST',audit);throw e;}
  }
  @Post('wallet/diagnostic') @Header('Content-Type','application/cbor') diagnostic(@Body() body:unknown){return binary(body,v=>this.issuer.registrationDiagnostic(v));}
  @Post('wallet/challenge') @Header('Content-Type','application/cbor') challenge(@Body() body:unknown){return this.registration('CHALLENGE',body,(v,audit)=>this.issuer.registrationChallenge(v,audit));}
