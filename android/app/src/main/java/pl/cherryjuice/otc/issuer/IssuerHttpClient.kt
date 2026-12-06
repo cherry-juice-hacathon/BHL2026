@@ -52,6 +52,8 @@ class IssuerHttpClient(base:String) {
     suspend fun registrationDiagnostic(request:Cbor.Dict):ByteArray=call("v1/wallet/diagnostic",CborCodec.encode(request))
     suspend fun deviceCompatibility(request:Cbor.Dict):ByteArray=call("v1/device/compatibility",CborCodec.encode(request))
     suspend fun register(request:Cbor.Dict):ByteArray=call("v1/wallet/register",CborCodec.encode(request))
+    suspend fun topupCreate(request:Cbor.Dict):ByteArray=call("v1/topup/create",CborCodec.encode(request))
+    suspend fun topupStatus(request:Cbor.Dict):ByteArray=call("v1/topup/status",CborCodec.encode(request))
     suspend fun mintChallenge(request:Cbor.Dict):ByteArray=call("v1/mint/challenge",CborCodec.encode(request))
     suspend fun mint(request:Cbor.Dict):ByteArray=call("v1/mint",CborCodec.encode(request))
     suspend fun trust(request:Cbor.Dict):ByteArray=call("v1/trust",CborCodec.encode(request))
