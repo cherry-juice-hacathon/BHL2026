@@ -165,3 +165,29 @@ The key itself must remain StrongBox or TEE backed. A single explicit integer us
 ## Issuer registration errors
 
 The registration/retry screen displays a concise Polish failure reason for the failed activation stage: identity, challenge, HTTP/network, issuer registration, certificate/trust verification, profile policy or local storage. For profile failures it reports only the StrongBox/TEE rejection reasons, not the initial Android declarations. A generic HTTP rejection is explicitly identified when the server does not provide details. No raw exception messages, response bodies or stacks are displayed for these errors. The hardware compatibility screen retains its original diagnostic list; retry does not bypass any attestation or policy checks.
+
+
+## CI i publikacja APK
+
+Workflow `.github/workflows/android-apk.yml` uruchamia się po każdym pushu do `main` lub ręcznie z `main`. Używa JDK 17, SDK 35 i Gradle 8.9, uruchamia testy JVM, buduje bieżący wariant debug/test (applicationId pozostaje `pl.cherryjuice.otc.debug`) i publikuje podpisane wydanie jako prerelease `android-<pełny SHA commita>`. APK nie jest wydaniem produkcyjnym ani publikacją w Google Play. Kod wersji to liczba commitów w historii first-parent; zachowaj historię main bez force-push. Wersje lokalne bez parametru CI nadal mają versionCode 1.
+
+### Jednorazowa konfiguracja podpisu
+
+Użyj tego samego keystore, którym podpisano istniejące instalacje, jeśli mają się aktualizować bez utraty danych. Jeżeli nie ma jeszcze stałego klucza dystrybucyjnego, utwórz go lokalnie i zachowaj bezpieczną kopię. Przykład (keytool zapyta o hasła):
+
+```sh
+keytool -genkeypair -v -keystore unplugpay-ci.jks -storetype JKS -alias unplugpay -keyalg RSA -keysize 3072 -validity 10000
+```
+
+W Settings → Secrets and variables → Actions → New repository secret dodaj:
+
+| Secret | Zawartość |
+|---|---|
+| ANDROID_KEYSTORE_B64 | Base64 całego keystore (np. `base64 -w0 unplugpay-ci.jks` na Linuxie; na macOS `base64 -i unplugpay-ci.jks`) |
+| ANDROID_KEYSTORE_PASSWORD | Hasło keystore |
+| ANDROID_KEY_ALIAS | Alias istniejącego klucza, np. unplugpay |
+| ANDROID_KEY_PASSWORD | Hasło klucza |
+
+Nie zapisuj klucza ani haseł w repo, logach lub artefaktach. Job publikacji pobiera APK z zakończonego builda, podpisuje je przy użyciu sekretu w pliku tymczasowym, weryfikuje podpis i wyrównanie ZIP, usuwa plik klucza, generuje SHA256SUMS.txt oraz signing-certificate.txt i publikuje przez GITHUB_TOKEN (contents:write wyłącznie w jobie publish). Gdy brakuje sekretów, build i artefakt diagnostyczny pozostają dostępne, ale publikacja kończy się błędem zamiast wypuszczać APK podpisane jednorazowym kluczem. Po skonfigurowaniu uruchom workflow ręcznie na main. Nie nadpisuje istniejących wydań tego samego commita.
+
+Pobierz UnplugPay.apk z [Releases](https://github.com/cherry-juice-hacathon/BHL2026/releases) i zweryfikuj sumę SHA-256. Android sprawdza zgodność certyfikatu aktualizacji z poprzednim APK; przy innym kluczu instalacja aktualizacji nie powiedzie się. **Nie odinstalowuj aplikacji zawierającej niewydane monety offline** w celu zmiany podpisu. Klucze Android Keystore mogą zostać bezpowrotnie utracone. Artefakt android-preview z PR oraz android-build-candidate służą wyłącznie do testów na czystych instalacjach, nie do dystrybucji aktualizacji.
