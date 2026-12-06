@@ -18,6 +18,9 @@ import java.io.File
 class SettlementClient(context:Context,private val runtime:WalletRuntime,private val client:IssuerHttpClient) {
     private val keys=WalletKeyStore(context)
     private val file=android.util.AtomicFile(File(context.filesDir,"otc-report-"+runtime.identity.walletId.hex()))
+    fun hasPendingReport():Boolean = file.baseFile.exists() ||
+        File(file.baseFile.path+".bak").exists()
+
     suspend fun upload():Bytes=withContext(Dispatchers.IO) {
         val existing=try { file.readFully() } catch(_:java.io.FileNotFoundException) { null }
         val data=existing ?: run {

@@ -27,12 +27,10 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
 import android.text.InputType
-import android.util.Base64
 import android.view.View
 import android.widget.*
 import kotlinx.coroutines.*
 import pl.cherryjuice.otc.attestation.HardwareProfile
-import pl.cherryjuice.otc.attestation.UsageLimitEvidence
 import pl.cherryjuice.otc.issuer.*
 import pl.cherryjuice.otc.payment.*
 import pl.cherryjuice.otc.protocol.*
@@ -71,6 +69,10 @@ class WalletActivity:Activity() {
     private var page=Page.HOME
     private var connectionToken:String?=null
     private var observedOnline:Boolean?=null
+    private var foregroundActive=false
+    private var lastNetworkOnline=false
+    private var pendingIssuerSync=false
+    private var activationWaitingForNetwork=false
     private var networkCallback:ConnectivityManager.NetworkCallback?=null
     private lateinit var shell:LinearLayout
     private var step=Step.WELCOME
@@ -80,10 +82,6 @@ class WalletActivity:Activity() {
     private var justRegistered=false
     private var returningFromSecurity=false
     private var draftName=""
-    private var draftUrl=""
-    private var draftNetwork=""
-    private var draftIssuer=""
-    private var draftPatch="202601"
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,11 +90,8 @@ class WalletActivity:Activity() {
             step=Step.entries.firstOrNull{it.name==state.getString("step")}?:Step.WELCOME
             page=Page.entries.firstOrNull{it.name==state.getString("page")}?:Page.HOME
             securityAccepted=state.getBoolean("security")
+            activationWaitingForNetwork=state.getBoolean("activationWaitingForNetwork")
             draftName=state.getString("name","")
-            draftUrl=state.getString("url","")
-            draftNetwork=state.getString("network","")
-            draftIssuer=state.getString("issuer","")
-            draftPatch=state.getString("patch","202601")
         }
         window.setDecorFitsSystemWindows(false)
         screen()
@@ -112,15 +107,15 @@ class WalletActivity:Activity() {
                 button("Spróbuj ponownie"){recreate()}
             }
         }
+        afterWork()
     }
 
     override fun onSaveInstanceState(outState:Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString("step",step.name);outState.putString("page",page.name)
         outState.putBoolean("security",securityAccepted)
-        outState.putString("name",draftName);outState.putString("url",draftUrl)
-        outState.putString("network",draftNetwork);outState.putString("issuer",draftIssuer)
-        outState.putString("patch",draftPatch)
+        outState.putBoolean("activationWaitingForNetwork",activationWaitingForNetwork)
+        outState.putString("name",draftName)
     }
     private fun dp(value:Int)=(value*resources.displayMetrics.density+0.5f).toInt()
     private fun rounded(color:Int,radius:Int=24,stroke:Int?=null)=GradientDrawable().apply {
@@ -590,6 +585,7 @@ class WalletActivity:Activity() {
     private fun secure()=getSystemService(KeyguardManager::class.java)?.isDeviceSecure==true
     private fun goStep(destination:Step) {
         hardwareCheck?.cancel();hardwareCheck=null
+        if(destination!=Step.ISSUER)activationWaitingForNetwork=false
         step=destination
         renderSetup(setup.config(),"")
     }
@@ -602,30 +598,42 @@ class WalletActivity:Activity() {
         minimumHeight=dp(48);setOnCheckedChangeListener { _,v->changed(v) }
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
     }
-    private suspend fun strongestProfile():LocalCompatibility? {
-        val preflight=ActivationPreflight(secure())
-        return preflight.selectStrongest { preflight.probe(this,it) }
-    }
-    private suspend fun registerChecked():String {
-        try {
-            runtime=setup.register { profile ->
-                withContext(Dispatchers.Main.immediate) {
-                    if(profileChoice==profile && secure()) true
-                    else {
-                        val evidence=ActivationPreflight(secure()).probe(this@WalletActivity,profile)
-                        if(evidence==UsageLimitEvidence.INVALID) false
-                        else { profileChoice=profile;true }
-                    }
-                }
+    private fun preflight()=AttestationPreflight(this,secure(),setup.config()?.minOsPatch?:IssuerDeployment.MIN_OS_PATCH)
+
+    private fun showCompatibility(report:CompatibilityReport,target:LinearLayout) {
+        fun show(check:HardwareCheck,container:LinearLayout) {
+            val (prefix,color)=when(check.state) {
+                CheckState.PASS -> "✓" to green
+                CheckState.FAIL -> "✕" to Color.rgb(180,35,24)
+                CheckState.INFO -> "•" to amber
+                CheckState.UNKNOWN -> "—" to muted
             }
-        } catch(_:ProbeInterrupted) {
-            currentCoroutineContext().ensureActive()
-            return "Sprawdzenie telefonu przerwane. Spróbuj ponownie."
+            text(prefix+" "+check.label,16f,color,container,true)
+            text(check.detail,14f,muted,container)
+            space(8,container)
+        }
+        text("Deklaracje Androida",22f,bold=true,target=target)
+        val declarations=panel(target)
+        report.declarations.forEach { show(it,declarations) }
+        report.profiles.forEach { profile ->
+            text(profile.profile.name,22f,bold=true,target=target)
+            val card=panel(target)
+            profile.checks.forEach { show(it,card) }
+        }
+        text("Zgodność lokalna nie zastępuje kwalifikacji emitenta. Nie wykonano żadnego podpisu.",14f,muted,target)
+    }
+
+    private suspend fun registerChecked():String {
+        runtime=setup.register { profile ->
+            // Full issuer verification has already checked a fresh coin-key attestation.
+            // Recheck local declarations for the exact profile, without a signature.
+            preflight().inspectProfile(profile).compatible
         }
         justRegistered=true
         return "Portfel zarejestrowany"
     }
     private fun renderSetup(c:SetupConfig?,message:String) {
+        hardwareCheck?.cancel();hardwareCheck=null
         if(c!=null) {
             screen(true)
             text("UnplugPay",28f,bold=true)
@@ -635,7 +643,7 @@ class WalletActivity:Activity() {
             text(c.pseudonym,24f,target=card,bold=true)
             check("Bezpieczna blokada ekranu",secure(),card)
             check("Internet dostępny",online(),card)
-            button("Zarejestruj / wznów rejestrację") {
+            val retryRegistration=button("Zarejestruj / wznów rejestrację") {
                 launchAction("Rejestrowanie…") {
                     require(online()){"Połącz się z Internetem"}
                     require(secure()){"Ustaw bezpieczną blokadę ekranu"}
@@ -644,6 +652,23 @@ class WalletActivity:Activity() {
             }
             button("Ustaw blokadę ekranu",true){openSecuritySettings()}
             button("Sprawdź ponownie",true){renderSetup(c,"")}
+            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            root.addView(details)
+            retryRegistration.isEnabled=false
+            hardwareCheck?.cancel()
+            hardwareCheck=scope.launch {
+                val report=preflight().inspect()
+                ensureActive()
+                profileChoice=report.selected
+                retryRegistration.isEnabled=report.selected!=null
+                if(report.selected==null) {
+                    text("Telefon niezgodny",26f,Color.rgb(180,35,24),details,true)
+                    showCompatibility(report,details)
+                } else {
+                    text("Telefon zgodny",24f,green,details,true)
+                    if(message.isNotBlank())showCompatibility(report,details)
+                }
+            }
             return
         }
         screen(step!=Step.WELCOME)
@@ -689,32 +714,29 @@ class WalletActivity:Activity() {
                 if(!secure()) {
                     spinner.visibility=View.GONE
                     result.text="Telefon niezgodny"
+                    result.setTextColor(Color.rgb(180,35,24))
                     status.text="Aby sprawdzić zgodność, ustaw blokadę ekranu."
                     lock.visibility=View.VISIBLE
+                    hardwareCheck=scope.launch {
+                        val report=preflight().inspect()
+                        ensureActive()
+                        if(step==Step.HARDWARE)showCompatibility(report,root)
+                    }
                 } else {
                     hardwareCheck?.cancel()
                     hardwareCheck=scope.launch {
-                        val chosen=try {
-                            strongestProfile()
-                        } catch(e:ProbeInterrupted) {
-                            ensureActive()
-                            spinner.visibility=View.GONE
-                            result.text="Sprawdzenie przerwane"
-                            status.text="Potwierdź test zabezpieczeń, aby sprawdzić telefon."
-                            retry.visibility=View.VISIBLE
-                            return@launch
-                        }
+                        val report=preflight().inspect()
                         ensureActive()
                         if(step!=Step.HARDWARE)return@launch
-                        profileChoice=chosen?.profile
+                        profileChoice=report.selected
                         spinner.visibility=View.GONE
-                        result.text=if(chosen!=null)"Telefon zgodny" else "Telefon niezgodny"
-                        result.setTextColor(if(chosen!=null)green else amber)
-                        if(chosen!=null) {
-                            if(chosen.limit==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
-                                status.text="Lokalny test przeszedł. Zgodność z wymaganiami emitenta sprawdzimy przy aktywacji."
-                            next.visibility=View.VISIBLE
-                        } else retry.visibility=View.VISIBLE
+                        result.text=if(report.selected!=null)"Telefon zgodny" else "Telefon niezgodny"
+                        result.setTextColor(if(report.selected!=null)green else Color.rgb(180,35,24))
+                        if(report.selected!=null)next.visibility=View.VISIBLE
+                        else {
+                            showCompatibility(report,root)
+                            retry.visibility=View.VISIBLE
+                        }
                     }
                 }
             }
@@ -739,39 +761,40 @@ class WalletActivity:Activity() {
                 button("Kontynuuj") {
                     if(!secure())status.text="Ustaw PIN, wzór lub hasło blokady ekranu."
                     else if(!securityAccepted)status.text="Potwierdź zapoznanie się z ostrzeżeniem."
-                    else goStep(Step.ISSUER)
+                    else { goStep(Step.ISSUER); activateNewWallet() }
                 }
                 button("Wróć",true){goStep(Step.PROFILE)}
             }
             Step.ISSUER -> {
-                heading("Aktywuj portfel","Jednorazowa rejestracja u emitenta")
+                heading("Aktywuj portfel","Połączymy Cię automatycznie z UnplugPay.")
                 check("Internet dostępny",online())
                 text("Pseudonim: "+draftName,18f,muted)
-                text("Konfiguracja emitenta",22f,bold=true)
-                text("Adres, klucz publiczny i identyfikator sieci uzyskaj z niezależnie zweryfikowanego źródła. Nie pobieramy automatycznie niezaufanego klucza.",18f,muted)
-                input("Adres HTTPS emitenta",draftUrl,InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI){draftUrl=it}
-                input("network_id (64 znaki hex)",draftNetwork){draftNetwork=it}
-                input("SPKI emitenta (Base64)",draftIssuer){draftIssuer=it}
-                input("Minimalne poprawki OS (RRRRMM)",draftPatch,InputType.TYPE_CLASS_NUMBER){draftPatch=it}
-                button("Aktywuj portfel") {
-                    launchAction("Rejestrowanie portfela…") {
-                        require(online()){"Połącz się z Internetem"}
-                        require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
-                        status.text="Sprawdzanie zgodności telefonu…"
-                        val profile=profileChoice?:try { strongestProfile()?.profile?:error("Telefon niezgodny") }
-                            catch(_:ProbeInterrupted){return@launchAction "Sprawdzenie telefonu przerwane. Spróbuj ponownie."}
-                        profileChoice=profile
-                        val net=draftNetwork.trim();require(net.matches(Regex("[0-9a-fA-F]{64}"))){"Niepoprawny network_id"}
-                        val patch=draftPatch.trim();require(patch.matches(Regex("[0-9]{6}"))&&patch.takeLast(2).toInt() in 1..12){"Podaj poprawki w formacie RRRRMM"}
-                        val conf=SetupConfig(draftUrl.trim(),net.idBytes(),
-                            Bytes.of(Base64.decode(draftIssuer.trim(),Base64.DEFAULT)),
-                            draftName.trim(),profile,patch.toInt(),true)
-                        withContext(Dispatchers.IO){setup.configure(conf)}
-                        registerChecked()
-                    }
-                }
+                if(!online())text("Połącz się z Internetem, aby aktywować portfel.",18f,amber)
+                button("Aktywuj portfel"){activateNewWallet()}
                 button("Wróć",true){goStep(Step.SECURITY)}
             }
+        }
+    }
+    private fun activateNewWallet() {
+        if(!online()) {
+            activationWaitingForNetwork=true
+            status.text="Połącz się z Internetem. Aktywacja rozpocznie się automatycznie."
+            return
+        }
+        activationWaitingForNetwork=false
+        launchAction("Łączenie z UnplugPay…") {
+            require(online()){"Połącz się z Internetem"}
+            require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
+            val report=preflight().inspect()
+            val profile=report.selected
+            if(profile==null) {
+                step=Step.HARDWARE
+                return@launchAction "Telefon niezgodny"
+            }
+            profileChoice=profile
+            val conf=IssuerDeployment.setup(draftName,profile)
+            withContext(Dispatchers.IO){setup.configure(conf)}
+            registerChecked()
         }
     }
     private fun openSecuritySettings() {
@@ -815,6 +838,7 @@ class WalletActivity:Activity() {
                 previousButtons.forEach { (button,enabled)->if(button in buttons)button.isEnabled=enabled }
             }
         }
+        afterWork()
     }
     private suspend fun useRadio(receiver:Boolean,action:suspend(TransportSession)->String):String {
         require(permissions()) { "Brak uprawnień komunikacji w pobliżu" }
@@ -994,6 +1018,7 @@ class WalletActivity:Activity() {
     }
     override fun onStart() {
         super.onStart()
+        foregroundActive=true
         val manager=getSystemService(ConnectivityManager::class.java)?:return
         val callback=object:ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network:Network,capabilities:NetworkCapabilities)=refreshConnectivity()
@@ -1002,13 +1027,50 @@ class WalletActivity:Activity() {
         runCatching { manager.registerDefaultNetworkCallback(callback) }.onSuccess { networkCallback=callback }
         refreshConnectivity()
     }
+    private fun afterWork() {
+        work?.invokeOnCompletion {
+            scope.launch { yield(); drainNetworkTasks() }
+        }
+    }
+
+    private fun drainNetworkTasks() {
+        if(!foregroundActive || work?.isActive==true)return
+        val wallet=runtime
+        if(wallet==null) {
+            if(activationWaitingForNetwork && step==Step.ISSUER && securityAccepted &&
+                setup.config()==null && online())activateNewWallet()
+            return
+        }
+        if(justRegistered)return
+        if(pendingIssuerSync && online()) {
+            pendingIssuerSync=false
+            val config=setup.config()
+            // Never silently upload an existing wallet to a different issuer.
+            if(config!=null && IssuerDeployment.matches(config)) {
+                launchAction("Synchronizacja portfela…") {
+                    val uploaded=IssuerSync(this@WalletActivity,wallet,IssuerHttpClient(config.url)).run()
+                    if(uploaded)"Zsynchronizowano zaufanie i raport rozliczeniowy"
+                    else "Zsynchronizowano pakiet zaufania"
+                }
+                return
+            }
+        }
+        if(observedOnline!=online() && page in listOf(Page.HOME,Page.FUNDS,Page.SETTLEMENT))
+            navigate(page)
+    }
+
     private fun refreshConnectivity() {
         runOnUiThread {
-            if(runtime!=null && work?.isActive!=true && observedOnline!=online() &&
-                page in listOf(Page.HOME,Page.FUNDS,Page.SETTLEMENT))navigate(page)
+            if(!foregroundActive)return@runOnUiThread
+            val connected=online()
+            if(connected && !lastNetworkOnline)pendingIssuerSync=true
+            lastNetworkOnline=connected
+            drainNetworkTasks()
         }
     }
     override fun onStop() {
+        foregroundActive=false
+        lastNetworkOnline=false
         networkCallback?.let { callback ->
             runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
         }
