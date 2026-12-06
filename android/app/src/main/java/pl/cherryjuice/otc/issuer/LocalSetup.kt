@@ -156,6 +156,21 @@ class LocalSetup(context:Context) {
         }
     }
 
+    internal fun pendingTopup():PendingTopup? {
+        val id=prefs.getString("payu_topup_id",null)?:return null
+        return PendingTopup(Bytes.of(dec(id)),requireNotNull(prefs.getString("payu_topup_amount",null)).toULong())
+    }
+    internal fun beginTopup(amount:ULong):PendingTopup {
+        require(amount>0uL && pendingTopup()==null && pendingMint()==null)
+        val pending=PendingTopup(ProtocolIds.nonce(),amount)
+        check(prefs.edit().putString("payu_topup_id",enc(pending.id.copy()))
+            .putString("payu_topup_amount",amount.toString()).commit())
+        return pending
+    }
+    internal fun clearTopup() {
+        check(prefs.edit().remove("payu_topup_id").remove("payu_topup_amount").commit())
+    }
+
     internal fun pendingMint():Pair<String,ByteArray>? {
         val request=prefs.getString("mint_request",null)?:return null
         return requireNotNull(prefs.getString("mint_alias",null)) to dec(request)
