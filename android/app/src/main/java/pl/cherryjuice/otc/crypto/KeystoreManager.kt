@@ -20,9 +20,10 @@ class KeystoreManager(context: Context, private val verifier: AttestationVerifie
     private val app=context.applicationContext
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    fun generateCoinKey(challenge: ByteArray, profile: HardwareProfile): CoinKey {
+    fun generateCoinKey(challenge: ByteArray, profile: HardwareProfile, observeProof: ((KeyAttestation)->Unit)? = null): CoinKey {
         val (alias,proof)=generateEvidence(app,challenge,profile)
         try {
+            observeProof?.invoke(proof)
             val verified=verifier.verify(proof,proof.challenge,ProofAge.NEW_KEY)
             check(verified.identity.profile==profile)
             return CoinKey(alias,proof,verified)

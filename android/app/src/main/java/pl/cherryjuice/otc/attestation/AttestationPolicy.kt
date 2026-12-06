@@ -26,15 +26,15 @@ enum class HardwareProfile(val securityLevel: Int) {
 enum class ProofAge { NEW_KEY, HISTORICAL, READY_VALIDATED }
 
 internal enum class AttestationPolicyReason(val description:String) {
-    MODEL_NOT_LISTED("Model lub profil nie znajduje się na liście dopuszczonych urządzeń emitenta (brak wpisu lub kwalifikacji)."),
-    MODEL_REVOKED("Model lub profil został odwołany przez emitenta."),
-    MODEL_NOT_QUALIFIED("Model lub profil nie ma wymaganej kwalifikacji emitenta."),
+    MODEL_NOT_LISTED("Kombinacja modelu, profilu i rodzaju 405 nie znajduje się na liście dopuszczonych urządzeń emitenta."),
+    MODEL_REVOKED("Wariant urządzenia został odwołany przez emitenta."),
+    MODEL_NOT_QUALIFIED("Wariant urządzenia nie ma wymaganej kwalifikacji emitenta."),
     NEW_KEYS_DISABLED("Emitent nie zezwala na tworzenie nowych kluczy dla tego modelu i profilu.")
 }
 internal class AttestationPolicyException(val reason:AttestationPolicyReason) : IllegalArgumentException(reason.name)
 
 data class ModelProfile(val brand: String, val model: String, val profile: HardwareProfile)
-data class ModelRule(val identity: ModelProfile, val newKeys: Boolean, val qualified: Boolean)
+data class ModelRule(val identity: ModelProfile, val newKeys: Boolean, val qualified: Boolean, val usage: UsageLimitEvidence, val locallyQualified: Boolean = qualified)
 
 /**
  * Construct only from a locally authenticated issuer trust package plus local qualification rules.
@@ -45,36 +45,38 @@ class AttestationPolicy(
     roots: Set<X509Certificate>,
     rules: List<ModelRule>,
     revokedSerials: Set<BigInteger> = emptySet(),
-    revokedModels: Set<ModelProfile> = emptySet(),
     val minOsPatch: Int,
     val minVendorPatch: Int = 0,
     val minBootPatch: Int = 0,
     val clockSkewMillis: Long = 0,
     val allowExperimental: Boolean = false,
-    val maxCertificates: Int = 32
+    val maxCertificates: Int = 32,
+    revokedVariants: Set<Pair<ModelProfile,UsageLimitEvidence>> = emptySet()
 ) {
     internal val roots = roots.toSet()
-    private val models = rules.associateBy { it.identity }
+    private val models = rules.associateBy { it.identity to it.usage }
+    private val revokedVariants = revokedVariants.toSet()
     internal val revokedSerials = revokedSerials.toSet()
-    private val revokedModels = revokedModels.toSet()
 
     init {
         require(this.roots.isNotEmpty())
         require(models.size == rules.size)
+        require(rules.all { it.usage.accepted })
         require(minOsPatch > 0 && minVendorPatch >= 0 && minBootPatch >= 0)
         require(clockSkewMillis in 0..86_400_000L && maxCertificates in 1..32)
     }
 
-    internal fun isExperimental(identity: ModelProfile): Boolean = models[identity]?.qualified != true
+    private fun rule(identity:ModelProfile,usage:UsageLimitEvidence)=models[identity to usage]
+    internal fun isExperimental(identity: ModelProfile,usage:UsageLimitEvidence): Boolean = rule(identity,usage)?.locallyQualified != true
 
-    internal fun rejectionReason(identity:ModelProfile, age:ProofAge):AttestationPolicyReason? {
-        if(identity in revokedModels)return AttestationPolicyReason.MODEL_REVOKED
-        val rule=models[identity] ?: return AttestationPolicyReason.MODEL_NOT_LISTED
+    internal fun rejectionReason(identity:ModelProfile, age:ProofAge, usage:UsageLimitEvidence):AttestationPolicyReason? {
+        if((identity to usage) in revokedVariants)return AttestationPolicyReason.MODEL_REVOKED
+        val rule=rule(identity,usage) ?: return AttestationPolicyReason.MODEL_NOT_LISTED
         if(!rule.qualified && !allowExperimental)return AttestationPolicyReason.MODEL_NOT_QUALIFIED
         if(age!=ProofAge.HISTORICAL && !rule.newKeys)return AttestationPolicyReason.NEW_KEYS_DISABLED
         return null
     }
-    fun permits(identity: ModelProfile, age: ProofAge): Boolean = rejectionReason(identity,age)==null
+    fun permits(identity: ModelProfile, age: ProofAge, usage:UsageLimitEvidence): Boolean = rejectionReason(identity,age,usage)==null
 }
 
 data class KeyAttestation(val spki: ByteArray, val chainDer: List<ByteArray>, val challenge: ByteArray)

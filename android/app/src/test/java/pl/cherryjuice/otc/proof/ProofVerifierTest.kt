@@ -68,7 +68,7 @@ class ProofVerifierTest {
     private val bid=ProtocolIds.walletId(spki(walletB))
     private fun trust(revoked:Set<Bytes> = emptySet(), quarantine:Set<Bytes> = emptySet(),
                       newKeys:Boolean=true,version:ULong=1uL)=ProofTrust(network,spki(issuer),signedPolicy,
-        AttestationPolicy(setOf(root),listOf(ModelRule(ModelProfile("fixture","phone",HardwareProfile.TEE),newKeys,true)),
+        AttestationPolicy(setOf(root),listOf(ModelRule(ModelProfile("fixture","phone",HardwareProfile.TEE),newKeys,true,UsageLimitEvidence.ATTESTED)),
             minOsPatch=202601),revoked,quarantine,version)
 
     private fun register(key:KeyPair): Cbor.Dict {
