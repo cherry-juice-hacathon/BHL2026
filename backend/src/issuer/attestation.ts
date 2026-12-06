@@ -3,9 +3,9 @@ import {Cbor,arr,at,bin,check,dict,str,uint} from '../protocol/cbor';
 import {id,names,pub,sha} from '../protocol/crypto';
 import {Der,der,expect,extensions,integer,oid} from './der';
 export type UsageMode='hardware'|'software';
-export interface ModelRule{brand:string;model:string;profile:number;newKeys:boolean;qualified:boolean;revoked?:boolean;usageLimit?:UsageMode}
+export interface ModelRule{brand:string;model:string;profile:number;newKeys:boolean;qualified:boolean;revoked?:boolean;usageLimit:UsageMode}
 export interface AttestationConfig{roots:Buffer[];models:ModelRule[];minPatch:number;allowExperimental:boolean;skewSeconds:number;mock:boolean}
-export interface Hardware{brand:string;model:string;profile:number;serials:string[];experimental:boolean;usageLimit?:'hardware'|'software'}
+export interface Hardware{brand:string;model:string;profile:number;serials:string[];experimental:boolean;usageLimit:UsageMode}
 export type AttestationPolicyCode='MODEL_NOT_LISTED'|'MODEL_NOT_QUALIFIED'|'NEW_KEYS_DISABLED'|'MODEL_REVOKED'|'CERTIFICATE_REVOKED'|'ATTESTATION_INVALID'|'ATTESTATION_REQUIRED';
 export class IssuerAttestationError extends Error {
  constructor(readonly code:AttestationPolicyCode){super(code);}
@@ -45,7 +45,7 @@ export function attest(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer,cfg:At
  const boot=expect(hw.get(704)!,16,true).children;check(boot.length>=3&&boot.length<=4&&expect(boot[1],1).data.equals(Buffer.from([255]))&&integer(boot[2],10)===0n);
  const text=(i:number)=>{const b=expect(hw.get(i)!,4).data;check(b.length>0&&b.length<=256);return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);};
  const brand=text(710),model=text(717);check(num(706)>=BigInt(cfg.minPatch));
- const rule=cfg.models.find(r=>r.brand===brand&&r.model===model&&r.profile===profile&&(r.usageLimit===undefined||r.usageLimit===usageLimit));
+ const rule=cfg.models.find(r=>r.brand===brand&&r.model===model&&r.profile===profile&&r.usageLimit===usageLimit);
  if(fresh&&rule?.revoked)throw new IssuerAttestationError('MODEL_REVOKED');
  if(!rule)throw new IssuerAttestationError('MODEL_NOT_LISTED');
  if(!rule.qualified&&!cfg.allowExperimental)throw new IssuerAttestationError('MODEL_NOT_QUALIFIED');
