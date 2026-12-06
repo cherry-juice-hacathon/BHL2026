@@ -86,7 +86,7 @@ export class AdminWebController {
      event={action:'quarantine',coin:b.coin};
     }else if(b.action==='registration_delete'){
      check(typeof b.challenge==='string'&&/^[a-f0-9]{64}$/.test(b.challenge));
-     const result=d.run('DELETE FROM registration WHERE challenge=? AND (used=1 OR expires<?)',b.challenge,now());check(Number(result.changes)===1);
+     const result=d.run('DELETE FROM registration WHERE challenge=? AND expires<?',b.challenge,now());check(Number(result.changes)===1);
      event={action:'registration_delete',challenge:b.challenge};
     }else if(b.action==='model_keys'){
      check(typeof b.enabled==='boolean');const m=this.issuer.models().find(m=>m.brand===b.brand&&m.model===b.model&&m.profile===b.profile);check(m);
