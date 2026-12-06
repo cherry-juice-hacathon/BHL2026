@@ -6,6 +6,7 @@ import {LedgerDb} from './db';
 import {attest,Hardware,ModelRule} from './attestation';
 export const bytes=(x:Uint8Array)=>Buffer.from(x);
 export const now=()=>Math.floor(Date.now()/1000);
+export class ExpiredMintChallenge extends Error {}
 export class Issuer{
  constructor(readonly cfg:Config,readonly db:LedgerDb){db.tx(()=>{if(!db.get('SELECT version FROM trust LIMIT 1'))this.publishTrust();});}
  get network(){return this.cfg.network;}
@@ -89,9 +90,10 @@ export class Issuer{
  table(new Map([[wid,maps[6].get(wid)!]])),table(new Map([[pol.toString('hex'),signed]])));
  return {coin:Buffer.from(cid,'hex'),bundle:encode(result)};}
  mint(v:Cbor){const [body,sig]=fields(v,2),[net,wallet,request,amount,challenge,out,fragmentRaw,cert]=fields(body,8);check(bin(net).equals(this.network));const rid=hex(request),a=uint(amount,true),w=hex(wallet),raw=encode(v);verify(bin(at(cert,2),1,512),domain('OTC/MINT-REQUEST/v1',body),bin(sig,8,72));
- return this.db.tx(()=>{check(this.registered(cert,false)===w);const req=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);check(req&&req.amount===a.toString()&&bytes(req.challenge).equals(bin(challenge)));
+ return this.db.tx(()=>{check(this.registered(cert,false)===w);const req=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);// Unknown requests are not safe to replace: a reset may have removed a committed result.
+ check(req&&req.amount===a.toString()&&bytes(req.challenge).equals(bin(challenge)));
  if(req.result){check(bytes(req.body).equals(raw),'Different request with same ID');return decode(bytes(req.result));}
- this.registered(cert);check(!this.issuancePaused(),'Issuance paused');check(req.expires>=now()&&a<=uint(at(this.cfg.policy,1)));check(uint(at(out,0))===a&&hex(at(out,3))===w);
+ this.registered(cert);check(!this.issuancePaused(),'Issuance paused');if(req.expires<now())throw new ExpiredMintChallenge();check(a<=uint(at(this.cfg.policy,1)));check(uint(at(out,0))===a&&hex(at(out,3))===w);
  const fragment=decode(bin(fragmentRaw,1,1048576));validate('bundle',fragment);check(dict(at(fragment,0)).size===0&&dict(at(fragment,1)).size===0&&dict(at(fragment,2)).size===0);
  const hardware=this.output(out,fragment,true,bin(challenge));const total=BigInt(this.db.get('SELECT total FROM issuance WHERE wallet=?',w)?.total??'0');
  check(total+a<=this.walletBudget(w),'Demo cumulative issuance budget');
