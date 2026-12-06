@@ -48,7 +48,7 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
         require(ASN1Enumerated.getInstance(description.getObjectAt(3)).intValueExact() == profile.securityLevel)
         require(ASN1OctetString.getInstance(description.getObjectAt(4)).octets.contentEquals(expectedChallenge))
         val usage = UsageLimitParser.classify(description.getObjectAt(6), description.getObjectAt(7))
-        if (usage != UsageLimitEvidence.ATTESTED) throw UsageLimitException(usage)
+        if (!usage.accepted) throw UsageLimitException(usage)
         val software = tags(description.getObjectAt(6))
         val hardware = tags(description.getObjectAt(7))
         require((software.keys intersect hardware.keys).isEmpty()) { "Ambiguous authorization" }
@@ -66,7 +66,7 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
         require(patch >= policy.minOsPatch)
         if (policy.minVendorPatch > 0) require(integer(hardware, 718) >= policy.minVendorPatch)
         if (policy.minBootPatch > 0) require(integer(hardware, 719) >= policy.minBootPatch)
-        return VerifiedAttestation(model, patch, policy.isExperimental(model))
+        return VerifiedAttestation(model, patch, policy.isExperimental(model) || usage == UsageLimitEvidence.SOFTWARE_ENFORCED, usage)
     }
 
     private fun validatePath(chain: List<X509Certificate>, root: X509Certificate,

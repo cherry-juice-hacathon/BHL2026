@@ -85,6 +85,7 @@ class LocalSetup(context:Context) {
         val failures=linkedMapOf<HardwareProfile,String>()
         var missingLimit=false
         var selected:HardwareProfile?=null
+        var fallback:HardwareProfile?=null
         for(profile in listOf(HardwareProfile.STRONGBOX,HardwareProfile.TEE)) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             try {
@@ -95,8 +96,11 @@ class LocalSetup(context:Context) {
                     failures[profile]="LOCAL_TEST_FAILED"
                     continue
                 }
-                selected=profile
-                break
+                if(disposable.attestation.usageLimit==UsageLimitEvidence.ATTESTED) {
+                    selected=profile
+                    break
+                }
+                if(fallback==null)fallback=profile
             } catch(e:Exception) {
                 if(e is java.util.concurrent.CancellationException)throw e
                 if(e is UsageLimitException && e.evidence==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
@@ -104,11 +108,12 @@ class LocalSetup(context:Context) {
                 failures[profile]=if(e is UsageLimitException)e.evidence.name else e.javaClass.simpleName
             }
         }
+        selected=selected?:fallback
         check(prefs.edit().putString("issuer_profile_check",failures.entries.joinToString(";"){it.key.name+":"+it.value}).commit())
         if(selected==null)error(if(missingLimit)"Brak wymaganego pola w atestacji emitenta"
             else "Telefon niezgodny z zasadami bezpieczeństwa emitenta")
         // The profile can change only before initial wallet activation. Existing wallets are never
-        // switched to a weaker profile or have their coins/aliases regenerated.
+        // switched to a different profile or have their coins/aliases regenerated.
         check(prefs.edit().putString("profile",selected.name).putString("cert",enc(encode(cert)))
             .putString("initial_trust",enc(trust)).commit())
         requireNotNull(open())

@@ -21,11 +21,16 @@ import java.util.UUID
 internal enum class CheckState { PASS, FAIL, INFO, UNKNOWN }
 internal data class HardwareCheck(val label:String, val state:CheckState, val detail:String)
 internal data class ProfileReport(val profile:HardwareProfile, val checks:List<HardwareCheck>) {
-    val compatible get()=checks.any { it.label=="Limit jednego użycia (405)" && it.state==CheckState.PASS } &&
+    val usageLimit get()=checks.firstOrNull { it.label=="Limit jednego użycia (405)" }?.let {
+        when(it.state) { CheckState.PASS -> UsageLimitEvidence.ATTESTED; CheckState.INFO -> UsageLimitEvidence.SOFTWARE_ENFORCED; else -> UsageLimitEvidence.INVALID }
+    } ?: UsageLimitEvidence.INVALID
+    val compatible get()=usageLimit.accepted &&
         checks.none { it.state==CheckState.FAIL || it.state==CheckState.UNKNOWN }
 }
 internal data class CompatibilityReport(val declarations:List<HardwareCheck>, val profiles:List<ProfileReport>) {
-    val selected get()=profiles.firstOrNull { it.compatible }?.profile
+    val selectedReport get()=profiles.filter { it.compatible }.sortedWith(compareBy<ProfileReport> { it.usageLimit != UsageLimitEvidence.ATTESTED }.thenByDescending { it.profile.securityLevel }).firstOrNull()
+    val selected get()=selectedReport?.profile
+    val softwareFallback get()=selectedReport?.usageLimit==UsageLimitEvidence.SOFTWARE_ENFORCED
 }
 
 /** Read-only inspection of Android declarations and a disposable key's signed attestation.
@@ -42,7 +47,7 @@ internal class AttestationPreflight(private val context:Context, private val sec
                 ensureActive()
                 val report=inspectProfile(profile)
                 reports.add(report)
-                if(report.compatible)break
+                if(report.compatible && report.usageLimit==UsageLimitEvidence.ATTESTED)break
             }
         }
         CompatibilityReport(declarations,reports)
@@ -179,7 +184,17 @@ internal class AttestationPreflight(private val context:Context, private val sec
                 required(tag,label,expected.toString()) { number(it)==expected }
             fun one(tag:Int,label:String,expected:Int) =
                 required(tag,label,"Wartość "+expected) { val set=ASN1Set.getInstance(it);set.size()==1&&number(set.getObjectAt(0))==expected }
-            required(405,"Limit jednego użycia (405)","usageCountLimit = 1 (sprzętowo)") { number(it)==1 }
+            val limit=UsageLimitParser.classify(desc.getObjectAt(6),desc.getObjectAt(7))
+            rows.add(HardwareCheck("Limit jednego użycia (405)",when(limit) {
+                UsageLimitEvidence.ATTESTED -> CheckState.PASS
+                UsageLimitEvidence.SOFTWARE_ENFORCED -> CheckState.INFO
+                else -> CheckState.FAIL
+            },when(limit) {
+                UsageLimitEvidence.ATTESTED -> "usageCountLimit = 1 (sprzętowo)"
+                UsageLimitEvidence.SOFTWARE_ENFORCED -> "usageCountLimit = 1 (lista programowa); obniżona odporność na podwójne wydanie"
+                UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED -> "Brak tagu 405"
+                UsageLimitEvidence.INVALID -> "Nieprawidłowy lub powtórzony tag 405"
+            }))
             one(1,"Przeznaczenie klucza (1)",2)
             integer(2,"Algorytm EC (2)",3)
             integer(3,"Długość klucza (3)",256)

@@ -15,13 +15,12 @@ class ActivationPreflightTest {
         assertEquals(listOf(HardwareProfile.STRONGBOX), attempts)
     }
 
-    @Test fun missingAttestationDoesNotHideSuccessfulStrongBoxProbe() = runBlocking {
-        val attempts = mutableListOf<HardwareProfile>()
-        val chosen = ActivationPreflight(true).selectStrongest {
-            attempts.add(it); ATTESTATION_LIMIT_NOT_EXPOSED
-        }
-        assertEquals(LocalCompatibility(HardwareProfile.STRONGBOX, ATTESTATION_LIMIT_NOT_EXPOSED), chosen)
-        assertEquals(listOf(HardwareProfile.STRONGBOX), attempts)
+    @Test fun missingAttestationFailsAndHardwareBeatsSoftware() = runBlocking {
+        assertNull(ActivationPreflight(true).selectStrongest { ATTESTATION_LIMIT_NOT_EXPOSED })
+        assertEquals(LocalCompatibility(HardwareProfile.TEE, ATTESTED),
+            ActivationPreflight(true).selectStrongest { if(it==HardwareProfile.STRONGBOX) SOFTWARE_ENFORCED else ATTESTED })
+        assertEquals(LocalCompatibility(HardwareProfile.STRONGBOX, SOFTWARE_ENFORCED),
+            ActivationPreflight(true).selectStrongest { SOFTWARE_ENFORCED })
     }
 
     @Test fun teeMustIndependentlyPassAfterStrongBoxFailure() = runBlocking {

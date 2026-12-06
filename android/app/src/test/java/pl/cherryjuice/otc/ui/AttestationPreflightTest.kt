@@ -34,8 +34,9 @@ class AttestationPreflightTest {
         assertTrue(result.checks.any{it.label.contains("Verified Boot")&&it.state==CheckState.PASS})
         assertTrue(result.checks.any{it.label=="Algorytm EC (2)"&&it.state==CheckState.PASS})
     }
-    @Test fun softwareOrWrongLimitFails() {
-        assertFalse(report(fixture(software=true)).compatible)
+    @Test fun softwareLimitWarnsAndWrongLimitFails() {
+        assertTrue(report(fixture(software=true)).compatible)
+        assertEquals(CheckState.INFO,limit(report(fixture(software=true))).state)
         assertTrue(limit(report(fixture(software=true))).detail.contains("programowej"))
         assertFalse(report(fixture(limit=2)).compatible)
     }
@@ -47,6 +48,9 @@ class AttestationPreflightTest {
         val strongBox=report(fixture())
         val tee=report(fixture(level=1),HardwareProfile.TEE)
         assertEquals(HardwareProfile.STRONGBOX,CompatibilityReport(emptyList(),listOf(strongBox,tee)).selected)
+        val sw=report(fixture(software=true))
+        assertEquals(HardwareProfile.TEE,CompatibilityReport(emptyList(),listOf(sw,tee)).selected)
+        assertTrue(CompatibilityReport(emptyList(),listOf(sw)).softwareFallback)
         assertEquals(HardwareProfile.TEE,CompatibilityReport(emptyList(),listOf(report(fixture(limit=null)),tee)).selected)
         assertNull(CompatibilityReport(emptyList(),listOf(report(fixture(limit=null)),report(fixture(level=1,limit=null),HardwareProfile.TEE))).selected)
     }

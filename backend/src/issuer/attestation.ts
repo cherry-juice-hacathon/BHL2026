@@ -4,7 +4,7 @@ import {id,names,pub,sha} from '../protocol/crypto';
 import {Der,der,expect,extensions,integer,oid} from './der';
 export interface ModelRule{brand:string;model:string;profile:number;newKeys:boolean;qualified:boolean}
 export interface AttestationConfig{roots:Buffer[];models:ModelRule[];minPatch:number;allowExperimental:boolean;skewSeconds:number;mock:boolean}
-export interface Hardware{brand:string;model:string;profile:number;serials:string[];experimental:boolean}
+export interface Hardware{brand:string;model:string;profile:number;serials:string[];experimental:boolean;usageLimit?:'hardware'|'software'}
 const OID='1.3.6.1.4.1.11129.2.1.17';
 const allowedCritical=new Set(['2.5.29.15','2.5.29.19','2.5.29.14','2.5.29.35']);
 const constraints=new Set(['2.5.29.30','2.5.29.33','2.5.29.36','2.5.29.54']);
@@ -36,11 +36,11 @@ export function attest(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer,cfg:At
  check(expect(d[4],4).data.equals(challenge));const sw=tags(d[6]),hw=tags(d[7]);check([...sw.keys()].every(k=>!hw.has(k)));
  const num=(i:number)=>{check(hw.has(i));return integer(hw.get(i)!);};
  const only=(i:number,x:bigint)=>{const a=expect(hw.get(i)!,17,true).children;check(a.length===1&&integer(a[0])===x);};
- check(num(405)===1n);only(1,2n);only(5,4n);check(num(2)===3n&&num(3)===256n&&num(10)===1n&&num(702)===0n);
+ const limit=hw.get(405)??sw.get(405);check(limit&&integer(limit)===1n,'Invalid or missing usageCountLimit');const usageLimit=hw.has(405)?'hardware':'software';only(1,2n);only(5,4n);check(num(2)===3n&&num(3)===256n&&num(10)===1n&&num(702)===0n);
  const boot=expect(hw.get(704)!,16,true).children;check(boot.length>=3&&boot.length<=4&&expect(boot[1],1).data.equals(Buffer.from([255]))&&integer(boot[2],10)===0n);
  const text=(i:number)=>{const b=expect(hw.get(i)!,4).data;check(b.length>0&&b.length<=256);return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);};
  const brand=text(710),model=text(717);check(num(706)>=BigInt(cfg.minPatch));
  const rule=cfg.models.find(r=>r.brand===brand&&r.model===model&&r.profile===profile);
  check(rule&&(rule.qualified||cfg.allowExperimental)&&(!fresh||rule.newKeys),'Unqualified model/profile');
- return {brand,model,profile,serials:chain.map(c=>BigInt('0x'+c.serialNumber).toString(16).padStart(Math.ceil(BigInt('0x'+c.serialNumber).toString(16).length/2)*2,'0')),experimental:!rule.qualified};
+ return {brand,model,profile,serials:chain.map(c=>BigInt('0x'+c.serialNumber).toString(16).padStart(Math.ceil(BigInt('0x'+c.serialNumber).toString(16).length/2)*2,'0')),experimental:!rule.qualified||usageLimit==='software',usageLimit};
 }

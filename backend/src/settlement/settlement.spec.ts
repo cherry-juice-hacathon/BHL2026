@@ -25,7 +25,7 @@ const set=(n:number)=>tlv(0x31,integer(n));
 const enum1=Buffer.from([10,1,1]),enum0=Buffer.from([10,1,0]);
 let dir:string,db:LedgerDb;
 afterEach(()=>{db?.sql.close();if(dir)rmSync(dir,{recursive:true,force:true});});
-function fixture(){
+function fixture(softwareLimit=false){
  dir=mkdtempSync(join(tmpdir(),'otc-mock-'));const issuerKey=kp();const pin=spki(issuerKey.publicKey);
  const network=id('OTC/MOCK-NETWORK/v1',pin);
  const openssl=(...args:string[])=>execFileSync('openssl',args,{cwd:dir,stdio:'ignore'});
@@ -43,8 +43,8 @@ function fixture(){
  writeFileSync(join(dir,'coin.key'),coin.privateKey.export({format:'pem',type:'pkcs8'}));
  openssl('req','-new','-key','coin.key','-out','coin.csr','-subj','/CN=MOCK coin');
  const boot=seq(oct(Buffer.alloc(32)),Buffer.from([1,1,255]),enum0,oct(Buffer.alloc(32)));
- const hw=seq(tag(1,set(2)),tag(2,integer(3)),tag(3,integer(256)),tag(5,set(4)),tag(10,integer(1)),tag(405,integer(1)),tag(702,integer(0)),tag(704,boot),tag(706,integer(202601)),tag(710,oct(Buffer.from('fixture'))),tag(717,oct(Buffer.from('mock'))));
- const description=seq(integer(300),enum1,integer(300),enum1,oct(challenge),oct(Buffer.alloc(0)),seq(),hw);
+ const hw=seq(tag(1,set(2)),tag(2,integer(3)),tag(3,integer(256)),tag(5,set(4)),tag(10,integer(1)),...(softwareLimit?[]:[tag(405,integer(1))]),tag(702,integer(0)),tag(704,boot),tag(706,integer(202601)),tag(710,oct(Buffer.from('fixture'))),tag(717,oct(Buffer.from('mock'))));
+ const description=seq(integer(300),enum1,integer(300),enum1,oct(challenge),oct(Buffer.alloc(0)),softwareLimit?seq(tag(405,integer(1))):seq(),hw);
  writeFileSync(join(dir,'ext.cnf'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n1.3.6.1.4.1.11129.2.1.17=DER:'+description.toString('hex')+'\n');
  openssl('x509','-req','-in','coin.csr','-CA','root.pem','-CAkey','root.key','-set_serial','2','-days','2','-extfile','ext.cnf','-outform','DER','-out','coin.der');
  const leaf=readFileSync(join(dir,'coin.der')),proof=rec(cp,[sha(leaf),sha(root)],challenge),pid=id(names.proof,proof),bindingBody=rec(1n,network,cp,pid,wid,challenge),binding=rec(bindingBody,sign(wallet.privateKey,domain('OTC/BIND/v1',bindingBody))),out=rec(amount,cp,pid,wid);
@@ -58,7 +58,7 @@ function fixture(){
  function target(ch:Buffer,owner=wallet,ownerCert=cert,ownerId=wid){
   const k=kp(),pk=spki(k.publicKey);writeFileSync(join(dir,'target.key'),k.privateKey.export({format:'pem',type:'pkcs8'}));
   openssl('req','-new','-key','target.key','-out','target.csr','-subj','/CN=MOCK target');
-  const desc=seq(integer(300),enum1,integer(300),enum1,oct(ch),oct(Buffer.alloc(0)),seq(),hw);
+  const desc=seq(integer(300),enum1,integer(300),enum1,oct(ch),oct(Buffer.alloc(0)),softwareLimit?seq(tag(405,integer(1))):seq(),hw);
   writeFileSync(join(dir,'target.cnf'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n1.3.6.1.4.1.11129.2.1.17=DER:'+desc.toString('hex')+'\n');
   openssl('x509','-req','-in','target.csr','-CA','root.pem','-CAkey','root.key','-set_serial',String(++targetSerial),'-days','2','-extfile','target.cnf','-outform','DER','-out','target.der');
   const leaf=readFileSync(join(dir,'target.der')),p=rec(pk,[sha(leaf),sha(root)],ch),pid=id(names.proof,p),bb=rec(1n,network,pk,pid,ownerId,ch),binding=rec(bb,sign(owner.privateKey,domain('OTC/BIND/v1',bb)));
@@ -137,3 +137,9 @@ test('HTTP returns real CBOR and admin rejects unauthenticated access',async()=>
   const summary=await fetch(url+'/v1/admin/summary',{headers:{authorization:'Bearer '+f.issuer.cfg.adminToken}});expect(summary.status).toBe(200);expect((await summary.json()).mode).toBe('MOCK');
  }finally{await app.close();}
 },30000);
+
+ test('software-enforced tag 405 permits mint and historical settlement verification',()=>{
+ const f=fixture(true),result=f.settlement.result(f.report([f.redeem()]));
+ expect((at(at(result,0),4) as Cbor[]).length).toBe(1);
+ expect(db.get('SELECT COUNT(*) AS n FROM conflict_spends').n).toBe(0);
+ },30000);

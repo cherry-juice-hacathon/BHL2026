@@ -7,8 +7,12 @@ import org.bouncycastle.asn1.*
  */
 enum class UsageLimitEvidence {
     ATTESTED,
+    SOFTWARE_ENFORCED,
+
     ATTESTATION_LIMIT_NOT_EXPOSED,
-    INVALID
+    INVALID;
+
+    val accepted get() = this == ATTESTED || this == SOFTWARE_ENFORCED
 }
 
 class UsageLimitException(val evidence: UsageLimitEvidence) : IllegalArgumentException(
@@ -24,17 +28,16 @@ object UsageLimitParser {
             return (0 until seq.size()).map { ASN1TaggedObject.getInstance(seq.getObjectAt(it)) }
                 .filter { it.tagNo == 405 }
         }
-        // A software-enforced limit or duplicate tag is an explicit rejection.
         val sw = find(software)
         val hw = find(hardware)
-        if (sw.isNotEmpty() || hw.size > 1) return UsageLimitEvidence.INVALID
-        if (hw.isEmpty()) return UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED
-        val tag = hw.single()
+        if (sw.size + hw.size > 1) return UsageLimitEvidence.INVALID
+        if (sw.isEmpty() && hw.isEmpty()) return UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED
+        val tag = (hw + sw).single()
         if (tag.tagClass != BERTags.CONTEXT_SPECIFIC || !tag.isExplicit)
-            return UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED
+            return UsageLimitEvidence.INVALID
         val value = tag.explicitBaseObject.toASN1Primitive() as? ASN1Integer
-            ?: return UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED
-        return if (value.value == java.math.BigInteger.ONE) UsageLimitEvidence.ATTESTED
-        else UsageLimitEvidence.INVALID
+            ?: return UsageLimitEvidence.INVALID
+        if (value.value != java.math.BigInteger.ONE) return UsageLimitEvidence.INVALID
+        return if (hw.isNotEmpty()) UsageLimitEvidence.ATTESTED else UsageLimitEvidence.SOFTWARE_ENFORCED
     }
 }

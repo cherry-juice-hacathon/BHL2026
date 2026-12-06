@@ -31,3 +31,8 @@ Initial CI: build and 5 tests passed (run 47568896693). Expanded tests cover HTT
 Build from repository root: `docker build -f backend/Dockerfile -t unplugpay-backend .` (includes backend tests and shared vectors).
 CI builds on pull requests; successful main builds publish to `ghcr.io/cherry-juice-hacathon/bhl2026-backend:latest` and a commit SHA tag. Version tags v* publish corresponding tags. Package visibility follows GHCR settings.
 Run with `docker run --rm -p 3000:3000 --env-file /path/to/backend.env -v unplugpay-data:/data -v /path/to/credentials:/run/credentials:ro ghcr.io/cherry-juice-hacathon/bhl2026-backend:latest`. Configure issuer and root file paths inside /run/credentials; ensure UID 1000 can read credentials and write the data volume. Never bake secrets into the image. PORT defaults to 3000.
+
+
+## Attested single-use limit fallback
+
+For the demonstration network, the issuer and historical settlement verifier accept one explicit integer tag [405] = 1 in either hardwareEnforced (preferred by Android) or softwareEnforced. A software-enforced limit is classified as experimental; the key and attestation levels must still be StrongBox or TEE, and the same model, certificate and policy requirements apply. Missing, duplicate, malformed and incorrect limits are rejected. This does not prevent double spending offline when software state can be rolled back; settlement detects conflicting histories only when both arrive. No wire schema change.

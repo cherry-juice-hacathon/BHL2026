@@ -2,7 +2,7 @@
 
 **Project:** UnplugPay / Cherry Juice
 
-**Updated:** 2026-12-05  
+**Updated:** 2026-12-06  
 **Specification:** [mechanism.md v0.2](mechanism.md), §21.1 and §22.
 
 The tracker describes code present in this revision, including the current PR. **Implemented** means code exists, not that tests or hardware qualification have passed. **To implement** includes missing integration and verification. Status: Partial / Not started / Verified (all applicable acceptance checks demonstrated).
@@ -12,14 +12,14 @@ The tracker describes code present in this revision, including the current PR. *
 | Stage | Status | Implemented | To implement | Reference |
 |---|---|---|---|---|
 | A0. Debug project | Partial | Kotlin Android project; hardware feature probe, sequential/concurrent signing diagnostics | Reproducible build, Gradle wrapper, confirmed device checks | `android/` |
-| A1. Crypto and attestation | Partial | Single-use StrongBox/TEE keys, wallet keys, CryptoObject, ECDSA, pinned attestation and model/revocation checks | Physical qualification, real certificate-chain tests, redeem/refresh and trust integration tests | [PR #4](https://github.com/cherry-juice-hacathon/BHL2026/pull/4) |
+| A1. Crypto and attestation | Partial | Single-use StrongBox/TEE keys, wallet keys, CryptoObject, ECDSA, pinned attestation and model/revocation checks; explicit hardware/software 405 evidence | Physical qualification, real certificate-chain tests, redeem/refresh and trust integration tests | [PR #4](https://github.com/cherry-juice-hacathon/BHL2026/pull/4) |
 | A2. CBOR and protocol | Partial | Deterministic CBOR, uint64, strict schemas, IDs, typed payment/mint models, initial shared vectors | Complete vectors, Kotlin/TS interoperability, protocol agreement and test execution | [PR #5](https://github.com/cherry-juice-hacathon/BHL2026/pull/5) |
 | A3. ProofVerifier | Partial | Signed history, ownership, policy and graph checks; PREPARE/FINAL; current acceptance checks | Additional graph/conflict fixtures, authenticated trust/session integration tests and execution tests | [PR #6](https://github.com/cherry-juice-hacathon/BHL2026/pull/6) |
 | A4. Wallet and storage | Partial | SQLite UTXO and proof storage; mint import; balance and deterministic selection; immutable intents and per-input signature journal; reservations, prepared READY, inbox/outbox, local conflict/quarantine, recovery, online journal, full verified conflict-bundle persistence and ACK verification | Run tests; conflict evidence interoperability, encryption, storage optimization and integration validation | [PR #7](https://github.com/cherry-juice-hacathon/BHL2026/pull/7) |
 | A5. Nearby Connections | Partial | Foreground point-to-point discovery/advertising, explicit token confirmation, bounded bytes/stream transfer, runtime permission list and lifecycle close | Two-device tests and radio lifecycle checks; permission UI and authentication wired | [PR #8](https://github.com/cherry-juice-hacathon/BHL2026/pull/8) |
 | A6. Payment engine | Partial | Versioned frames, HELLO/SESSION_AUTH, trust exchange, proof assembly, offer, PREPARE/READY, per-input CoinSigner, FINAL/ACK, RESUME/REPLAY and partial signing continuation | Build and physical E2E tests, interruption/fault tests, error/status UX refinement, backend wire agreement | [PR #10](https://github.com/cherry-juice-hacathon/BHL2026/pull/10) |
 | A7. Issuer and settlement client | Partial | Pinned trust package and policy verification, monotonic SQLite trust, wallet identity persistence, registration, exact mint-request retry, signed report/chunk upload, online-spend journal, signed-result checks and refresh import | Backend routes, interoperable signed settlement results and conflict graph verification, tests and qualified config | [PR #9](https://github.com/cherry-juice-hacathon/BHL2026/pull/9), [PR #11](https://github.com/cherry-juice-hacathon/BHL2026/pull/11), integration branch |
-| A8. Wallet UI | Partial | Native UnplugPay onboarding with pinned RP connection and foreground trust/report sync with automatic StrongBox-first attestation-only compatibility, colored per-tag failure report and strict issuer-validated selection; no manual profile or diagnostic UI, actual runtime actions, dedicated amount/confirmation/token sheets, explicit per-transfer recovery, connectivity-aware online controls, transaction history with filters and v5 timestamp migration, security and neutral OTC display; JVM and migration test source | New CI result; repeat Samsung SM-S911B hardware preflight, physical UX/E2E, large-font/screen-reader checks, visual parity with historical mockups | [PR #19](https://github.com/cherry-juice-hacathon/BHL2026/pull/19) |
+| A8. Wallet UI | Partial | Native UnplugPay onboarding with pinned RP connection and foreground trust/report sync with automatic hardware-405-first attestation-only compatibility with amber software fallback, colored per-tag failure report and strict issuer-validated selection; no manual profile or diagnostic UI, actual runtime actions, dedicated amount/confirmation/token sheets, explicit per-transfer recovery, connectivity-aware online controls, transaction history with filters and v5 timestamp migration, security and neutral OTC display; JVM and migration test source | New CI result; repeat Samsung SM-S911B hardware preflight, physical UX/E2E, large-font/screen-reader checks, visual parity with historical mockups | [PR #19](https://github.com/cherry-juice-hacathon/BHL2026/pull/19) |
 
 **Next Android stage:** integration and verification. Build all stacked branches, agree the provisional issuer contract with backend, integrate redeem/refresh and settlement-result workflows with the backend, run two-device payment and hardware qualification. No stage is marked Verified without evidence.
 
@@ -29,7 +29,7 @@ The tracker describes code present in this revision, including the current PR. *
 |---|---|---|---|
 | B0. NestJS | Partial | Health endpoint; multi-stage Dockerfile, non-root runtime and GHCR build/publish workflow (`ci/backend-docker`) | Verify container CI, registry publication and configured deployment |
 | B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Shared vector tests passed in CI; complete cross-platform interoperability |
-| B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Synthetic issuance passed in CI; physical fixtures, deployment, interoperability |
+| B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation accepting one valid hardware or software 405, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Synthetic issuance passed in CI; physical fixtures, deployment, interoperability |
 | B3. Settlement | Partial | Historical graph verification, durable bounded chunk upload, atomic spend/conflict registration, descendant quarantine, redeem/refresh and signed results | HTTP/DAG/refresh and conflict tests passed; dispute response, physical attestation and historical configuration migration |
 | B4. Dashboard API and demo | Partial | Bearer admin audit/revocation endpoints, durable events, separated MOCK fixture and conflict tests, backend CI | Web dashboard, distributed Android MOCK flow, deployment and verification |
 
@@ -41,7 +41,7 @@ The tracker describes code present in this revision, including the current PR. *
 |---|---|---|---|---|---|
 | Z1 | P0 | Documentation | Partial | Specification v0.2 and tracker | Complete README and hardware placeholders |
 | Z2 | P0 | Hardware qualification | Partial | Engineering probe and opt-in SM-S911B authenticated exhaustion regression; local result separate from issuer qualification | Full per-model/profile qualification and physical tests |
-| Z3 | P0 | Single-use keys and attestation | Partial | A1 crypto and strict attestation verifier; tri-state usage-limit parser and absent-tag regression | Build, tests, real device acceptance |
+| Z3 | P0 | Single-use keys and attestation | Partial | A1 crypto and strict attestation verifier; usage-limit parser distinguishing hardware/software/missing/invalid and preference regressions | Build, tests, real device acceptance |
 | Z4 | P0 | Deterministic CBOR | Partial | Android and TypeScript codecs, schemas and shared vectors | Complete vectors, test execution and interoperability |
 | Z5 | P0 | Wallets, issuance and offers | Partial | Models, verification, local mint import, offer persistence, issuer registration/mint endpoints | Wallet integration and end-to-end issuance |
 | Z6 | P0 | DAG, limits and bindings | Partial | ProofVerifier, local acceptance and conflict persistence | Full fixture coverage, authenticated trust, end-to-end tests, exportable evidence |
@@ -59,6 +59,8 @@ The tracker describes code present in this revision, including the current PR. *
 Backend: NestJS, health, protocol and crypto foundation; issuer registration, issuance and settlement code present; admin API and isolated backend MOCK test source added; web dashboard and verification pending. P2 items remain in §21.1; track them here when work begins.
 
 ## Verification and blockers
+
+- Branch `allow-program-enforced-405-tag`: Android preflight/registration, pinned verification, issuer/settlement and documentation updated for hardware-first software-limit fallback. New tests are source only until CI runs; physical qualification and offline double-spend resistance are not established for software enforcement. Existing wallet profile remains fixed.
 
 - Container CI in PR #20 initially failed because the slim build image lacked the OpenSSL CLI required by six settlement tests (run 47579490135); the Dockerfile now installs it in the build stage only. Repeat container build and GHCR publication verification pending; no deployment performed. Backend currently lacks a committed npm lockfile, so dependency resolution is not fully reproducible.
 
