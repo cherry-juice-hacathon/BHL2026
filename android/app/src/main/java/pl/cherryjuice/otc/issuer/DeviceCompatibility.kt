@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import pl.cherryjuice.otc.attestation.HardwareProfile
 import pl.cherryjuice.otc.crypto.KeystoreManager
 import pl.cherryjuice.otc.protocol.*
+import pl.cherryjuice.otc.proof.*
 import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
 

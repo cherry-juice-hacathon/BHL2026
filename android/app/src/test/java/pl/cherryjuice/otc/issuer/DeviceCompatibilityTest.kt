@@ -2,6 +2,7 @@ package pl.cherryjuice.otc.issuer
 import org.junit.Assert.*
 import org.junit.Test
 import pl.cherryjuice.otc.protocol.*
+import pl.cherryjuice.otc.proof.*
 class DeviceCompatibilityTest {
     @Test fun onlyExplicitBinaryVerdictsAreAccepted() {
         assertTrue(DeviceCompatibility.parseVerdict(encode(record(uint(1)))))

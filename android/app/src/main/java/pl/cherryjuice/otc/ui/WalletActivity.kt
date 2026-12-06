@@ -48,6 +48,8 @@ class WalletActivity:Activity() {
     private var runtime:WalletRuntime?=null
     private var work:Job?=null
     private var radio:NearbyTransport?=null
+    private var discoveryCancel:(()->Unit)?=null
+    private var paymentResult:PaymentScreenResult?=null
     private var permissionRequest:CancellableContinuation<Boolean>?=null
     private lateinit var root:LinearLayout
     private lateinit var status:TextView
@@ -275,7 +277,7 @@ class WalletActivity:Activity() {
             background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(surface,lightBg)).apply {
                 cornerRadius=dp(38).toFloat();setStroke(dp(1),Color.rgb(218,232,222))
             }
-            elevation=dp(6).toFloat()
+            elevation=0f;translationZ=0f;stateListAnimator=null
         }
         parent.addView(nav,LinearLayout.LayoutParams(-1,-2).apply {
             if(!integrated){leftMargin=dp(16);rightMargin=dp(16);bottomMargin=dp(8)}
@@ -460,6 +462,7 @@ class WalletActivity:Activity() {
         val c=setup.config()
         val wallet=runtime
         if(wallet==null) { renderSetup(c,message);return }
+        paymentResult?.let { renderPaymentResult(it);return }
         val snapshot=withContext(Dispatchers.IO) {
             val trust=wallet.trust.current()
             val now=(System.currentTimeMillis()/1000).coerceAtLeast(0).toULong()
@@ -525,23 +528,27 @@ class WalletActivity:Activity() {
             val actionRow=if(stacked)target else row(target)
             val pay:()->Unit={
             page=Page.PAYMENTS
-            launchAction("Wyszukiwanie odbiorcy…") {
+            launchPayment("Wyszukiwanie odbiorcy…") {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(false) { session ->
-                    outcome(engine.payWithDetails(this@WalletActivity,session){amount,name,change ->
+                    var confirmedAmount:ULong?=null
+                    val result=engine.payWithDetails(this@WalletActivity,session){amount,name,change ->
                         val current=withContext(Dispatchers.IO){wallet.wallet.balance()}
-                        confirmPayment(amount,name,change,if(current>=amount)current-amount else null)
-                    })
+                        confirmPayment(amount,name,change,if(current>=amount)current-amount else null).also {
+                            if(it)confirmedAmount=amount
+                        }
+                    }
+                    PaymentScreenResult.from(result,confirmedAmount)
                 }
             }
         }
             val receive:()->Unit={
             page=Page.PAYMENTS
-            launchAction("Odbieranie…") {
-                val amount=askAmount("Kwota do odebrania",minOf(snapshot.policy.holdMax,snapshot.policy.maxOutput))?:return@launchAction "Anulowano"
+            launchPayment("Odbieranie…") {
+                val amount=askAmount("Kwota do odebrania",minOf(snapshot.policy.holdMax,snapshot.policy.maxOutput))?:return@launchPayment PaymentScreenResult.cancelled()
                 status.text="Oczekiwanie na płatnika · "+format(amount)+" PLN"
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                useRadio(true,amount){ session->outcome(engine.receive(session,amount)) }
+                useRadio(true,amount){ session->receivedResult(engine.receive(session,amount),wallet) }
             }
         }
             val sendButton=if(stacked)actionTile("Zapłać","Wyślij środki do odbiorcy",pl.cherryjuice.otc.debug.R.drawable.ic_send,actionRow,pay) else button("Zapłać",target=actionRow,weight=1f,action=pay)
@@ -636,11 +643,10 @@ class WalletActivity:Activity() {
                     text(format(record.amount)+" PLN",22f,target=card,bold=true)
                     text("Transfer "+record.txId.hex().take(12),16f,mutedInk,card)
                     button("Wznów odbiór",target=card) {
-                        launchAction("Wznawianie wybranej płatności…") {
+                        launchPayment("Wznawianie wybranej płatności…") {
                             val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                             useRadio(true){ session->
-                                engine.receiveResume(session,record.txId)
-                                "Odbiór potwierdzony — bez podwójnego zaliczenia."
+                                PaymentScreenResult.from(engine.receiveResume(session,record.txId),record.amount,recovery=true)
                             }
                         }
                     }
@@ -652,9 +658,9 @@ class WalletActivity:Activity() {
             text("Podpis zapisany.",16f,mutedInk,card)
             text("Nie wysyłaj nowej płatności.",16f,amber,card,true)
             button("Wznów dostarczenie",target=card) {
-            launchAction("Wznawianie dostarczenia…") {
+            launchPayment("Wznawianie dostarczenia…") {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                useRadio(false){ session->outcome(engine.retry(session,pending)) }
+                useRadio(false){ session->PaymentScreenResult.from(engine.retry(session,pending),tx(pending.transaction.copy()).body.outputs.first().amount,recovery=true) }
             }
         }
             }
@@ -663,11 +669,12 @@ class WalletActivity:Activity() {
             text("Niedokończone podpisy",22f,amber,card,true)
             text(format(plan.amount)+" PLN · "+plan.peerName,18f,mutedInk,card)
             button("Dokończ tę płatność",target=card) {
-                launchAction("Kontynuowanie podpisów…") {
+                launchPayment("Kontynuowanie podpisów…") {
                     val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                    outcome(engine.finishSigning(this@WalletActivity,plan){amount,name->
-                        ask("Dokończ tę samą płatność",PaymentEngine.formatAmount(amount)+" PLN dla "+name)
-                    })
+                    val result=engine.finishSigning(this@WalletActivity,plan){amount,name->
+                        ask("Dokończ tę samą płatność",format(amount)+" PLN dla "+name)
+                    }
+                    PaymentScreenResult.from(result,plan.amount,recovery=true)
                 }
             }
             button("Anuluj niepodpisany intent",true,card) {
@@ -725,11 +732,10 @@ class WalletActivity:Activity() {
                         text(rec.recordedAt?.let{DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(it))}
                             ?:"Data zapisu nieznana (starszy rekord)",14f,mutedInk,details)
                         if(rec.incoming&&rec.kind=="PAYMENT")button("Wyślij ponownie potwierdzenie",true,details) {
-                            launchAction("Odtwarzanie potwierdzenia…") {
+                            launchPayment("Odtwarzanie potwierdzenia…") {
                                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                                 useRadio(true){session->
-                                    engine.receiveResume(session,rec.txId)
-                                    "Potwierdzenie istniejącego odbioru wysłane — bez ponownego zasilenia."
+                                    PaymentScreenResult.from(engine.receiveResume(session,rec.txId),rec.amount,recovery=true)
                                 }
                             }
                         }
@@ -899,11 +905,62 @@ class WalletActivity:Activity() {
         CoinState.LOST->"utracona"
         CoinState.QUARANTINED->"kwarantanna"
     }
-    private fun outcome(result:PaymentOutcome):String=when(result) {
-        is PaymentOutcome.Delivered->"Płatność dostarczona"
-        is PaymentOutcome.Received->"Płatność odebrana"
-        is PaymentOutcome.Pending->"Płatność oczekująca lub niepewna. Środki pozostają zablokowane."
-        PaymentOutcome.Cancelled->"Anulowano przed podpisaniem"
+    private suspend fun receivedResult(result:PaymentOutcome,wallet:WalletRuntime):PaymentScreenResult {
+        // Use the amount of the actual accepted coin, not the requested amount:
+        // a peer may have resumed an earlier transfer instead.
+        val amount=if(result is PaymentOutcome.Received)withContext(Dispatchers.IO){
+            wallet.wallet.listCoins().firstOrNull{it.coin.coinId==result.coinId}?.coin?.output?.amount
+        } else null
+        return PaymentScreenResult.from(result,amount)
+    }
+
+    private fun dismissPaymentResult(destination:Page) {
+        if(work?.isActive==true)return
+        paymentResult=null;page=destination
+        launchAction("Odczyt portfela…"){""}
+    }
+    private fun renderPaymentResult(result:PaymentScreenResult) {
+        screen()
+        lightPage("Płatności","Wynik operacji",back={dismissPaymentResult(Page.PAYMENTS)})
+        val color=when(result.kind){
+            PaymentScreenKind.SENT,PaymentScreenKind.RECEIVED->green
+            PaymentScreenKind.PENDING,PaymentScreenKind.CANCELLED->amber
+            PaymentScreenKind.ERROR->Color.rgb(180,35,24)
+        }
+        val icon=when(result.kind){
+            PaymentScreenKind.SENT,PaymentScreenKind.RECEIVED->pl.cherryjuice.otc.debug.R.drawable.ic_result_check
+            PaymentScreenKind.PENDING->pl.cherryjuice.otc.debug.R.drawable.ic_result_clock
+            PaymentScreenKind.CANCELLED,PaymentScreenKind.ERROR->pl.cherryjuice.otc.debug.R.drawable.ic_result_close
+        }
+        val emblem=ImageView(this).apply{
+            setImageResource(icon);setColorFilter(color);scaleType=ImageView.ScaleType.FIT_CENTER
+            background=rounded(when(result.kind){
+                PaymentScreenKind.SENT,PaymentScreenKind.RECEIVED->mint
+                PaymentScreenKind.ERROR->Color.rgb(253,233,230)
+                else->Color.rgb(255,244,221)
+            },48)
+            setPadding(dp(23),dp(23),dp(23),dp(23))
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        space(20)
+        root.addView(emblem,LinearLayout.LayoutParams(dp(96),dp(96)).apply{gravity=Gravity.CENTER_HORIZONTAL})
+        space(16)
+        status=text(result.title,30f,color,bold=true,center=true)
+        status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+        result.amount?.let{text(format(it)+" PLN",42f,ink,bold=true,center=true)}
+        text(result.detail,16f,mutedInk,center=true)
+        result.reference?.let {
+            val receipt=panel()
+            text("Identyfikator operacji",13f,mutedInk,receipt,center=true)
+            text(it,16f,ink,receipt,true,true)
+        }
+        root.addView(View(this),LinearLayout.LayoutParams(1,dp(20),1f))
+        val needsReview=result.kind==PaymentScreenKind.PENDING||result.kind==PaymentScreenKind.ERROR
+        button(if(needsReview)"Sprawdź status transferów" else "Wróć do portfela"){
+            dismissPaymentResult(if(needsReview)Page.PAYMENTS else Page.HOME)
+        }
+        button("Historia",true){dismissPaymentResult(Page.HISTORY)}
+        if(needsReview)button("Wróć do portfela",true){dismissPaymentResult(Page.HOME)}
     }
 
     private fun secure()=getSystemService(KeyguardManager::class.java)?.isDeviceSecure==true
@@ -1121,10 +1178,12 @@ class WalletActivity:Activity() {
             goStep(Step.WELCOME);return
         }
         if(work?.isActive==true) {
-            radio?.close()
-            status.text="Operacja w toku. Przerwanie łączności nie przywraca podpisanych środków."
+            discoveryCancel?.let{it();return}
+            if(radio!=null)confirmInterrupt()
+            else status.text="Operacja w toku."
             return
         }
+        if(paymentResult!=null){dismissPaymentResult(Page.PAYMENTS);return}
         if(runtime!=null&&(page!=Page.HOME||justRegistered)) {
             justRegistered=false;navigate(Page.HOME);return
         }
@@ -1133,14 +1192,30 @@ class WalletActivity:Activity() {
         }
         super.onBackPressed()
     }
-    private fun launchAction(label:String,action:suspend ()->String) {
+    private fun launchPayment(label:String,action:suspend ()->PaymentScreenResult) {
+        launchAction(label,paymentFlow=true) {
+            paymentResult=action()
+            ""
+        }
+    }
+    private fun launchAction(label:String,paymentFlow:Boolean=false,action:suspend ()->String) {
         if(work?.isActive==true)return
         val previousButtons=buttons.associateWith{it.isEnabled}
         buttons.forEach { it.isEnabled=false };status.visibility=View.VISIBLE;status.text=label
         work=scope.launch {
-            val message=try { action() } catch(e:CancellationException){throw e}
-                catch(e:Exception) { "Operacja niepotwierdzona: "+safeError(e) }
-            finally { radio?.close();radio=null }
+            val message=try { action() }
+                catch(e:TimeoutCancellationException){
+                    if(!paymentFlow)throw e
+                    // A nested transport timeout is not a cancellation of this Activity job.
+                    ensureActive()
+                    paymentResult=PaymentScreenResult.error("Przekroczono czas oczekiwania.");""
+                }
+                catch(e:CancellationException){throw e}
+                catch(e:Exception) {
+                    if(paymentFlow){paymentResult=PaymentScreenResult.error(paymentError(e));""}
+                    else "Operacja niepotwierdzona: "+safeError(e)
+                }
+            finally { discoveryCancel=null;radio?.close();radio=null }
             try { render(message) } catch(e:CancellationException){throw e} catch(e:Exception) {
                 status.text="Błąd odczytu: "+safeError(e)
                 previousButtons.forEach { (button,enabled)->if(button in buttons)button.isEnabled=enabled }
@@ -1148,35 +1223,75 @@ class WalletActivity:Activity() {
         }
         afterWork()
     }
-    private suspend fun useRadio(receiver:Boolean,amount:ULong?=null,action:suspend(TransportSession)->String):String {
+    private fun paymentError(e:Exception):String=when(e.message){
+        "Insufficient available funds"->"Za mało dostępnych środków."
+        "Brak uprawnień komunikacji w pobliżu","Nearby permissions missing"->"Brak uprawnień do połączeń z urządzeniami w pobliżu."
+        "Connection rejected"->"Drugi telefon odrzucił połączenie."
+        "Nearby disconnected","Transport closed","Payload failed"->"Połączenie z drugim telefonem zostało przerwane."
+        else->"Nie udało się potwierdzić operacji."
+    }
+    private fun confirmInterrupt() {
+        AlertDialog.Builder(this).setTitle("Przerwać połączenie?")
+            .setMessage("Przerwanie połączenia nie cofa podpisanych płatności. Przed kolejną próbą sprawdź status transferów.")
+            .setNegativeButton("Kontynuuj",null)
+            .setPositiveButton("Przerwij"){_,_->radio?.close()}.show()
+    }
+
+    private suspend fun useRadio(receiver:Boolean,amount:ULong?=null,action:suspend(TransportSession)->PaymentScreenResult):PaymentScreenResult {
         require(permissions()) { "Brak uprawnień komunikacji w pobliżu" }
         val adapter=NearbyTransport(this);radio=adapter
+        var cancelled=false
+        var searching=true
+        val cancel:()->Unit={
+            if(searching&&!cancelled) {
+                cancelled=true
+                status.text="Anulowanie wyszukiwania…"
+                adapter.close()
+            }
+        }
+        discoveryCancel=cancel
+        val radar=DiscoveryRadarView(this,green)
         try {
             screen()
-            lightPage(if(receiver)"Odbierz" else "Zapłać",if(receiver)"Kwota do odebrania" else "Płatność bez internetu",back={adapter.close()})
-            if(amount!=null)text(format(amount)+" PLN",44f,ink,bold=true,center=true)
-            val discovery=panel()
-            val icon=ImageView(this).apply{
-                setImageResource(pl.cherryjuice.otc.debug.R.drawable.ic_nearby);setColorFilter(green);scaleType=ImageView.ScaleType.FIT_CENTER
-                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            discovery.addView(icon,LinearLayout.LayoutParams(dp(44),dp(44)).apply{gravity=Gravity.CENTER_HORIZONTAL})
-            status=text(if(receiver)"Oczekiwanie na płatnika…" else "Wyszukiwanie odbiorcy…",21f,ink,discovery,true,true)
+            lightPage(if(receiver)"Odbierz" else "Zapłać","Płatność bez internetu",back={
+                if(searching)cancel() else confirmInterrupt()
+            })
+            if(amount!=null)text(format(amount)+" PLN",40f,ink,bold=true,center=true)
+            space(12)
+            root.addView(radar,LinearLayout.LayoutParams(-1,dp(224)).apply{gravity=Gravity.CENTER_HORIZONTAL})
+            space(8)
+            status=text(if(receiver)"Oczekiwanie na płatnika…" else "Wyszukiwanie odbiorcy…",25f,ink,bold=true,center=true)
             status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
-            text("Zbliż telefony do siebie.",16f,mutedInk,discovery,center=true)
-            text("Poczekaj na wykrycie drugiego telefonu.",14f,mutedInk,discovery,center=true)
-            root.addView(View(this),LinearLayout.LayoutParams(1,dp(16),1f))
-            text("Nie wysyłamy środków bez potwierdzenia.",14f,mutedInk)
-            val stop=button("Przerwij połączenie",true){adapter.close()}
-            val session=if(receiver)adapter.advertise() else adapter.discover()
-            stop.isEnabled=false
+            val hint=text("Zbliż telefony do siebie i otwórz UnplugPay na drugim urządzeniu.",16f,mutedInk,center=true)
+            root.addView(View(this),LinearLayout.LayoutParams(1,dp(20),1f))
+            val stop=button("Anuluj wyszukiwanie",true){cancel()}
+            val session=try {
+                if(receiver)adapter.advertise() else adapter.discover()
+            } catch(e:TimeoutCancellationException){
+                ensureActive()
+                return if(cancelled)PaymentScreenResult.cancelled() else PaymentScreenResult.searchError("Nie znaleziono drugiego telefonu.")
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                return if(cancelled)PaymentScreenResult.cancelled() else PaymentScreenResult.searchError(paymentError(e))
+            }
+            if(cancelled)return PaymentScreenResult.cancelled()
+            searching=false;discoveryCancel=null;radar.setScanning(false)
+            stop.isEnabled=false;stop.visibility=View.GONE
+            status.text="Znaleziono urządzenie"
+            hint.text="Porównaj kod połączenia na obu telefonach."
             connectionToken=session.authToken
             val ok=confirmConnection(session.authToken)
-            session.accept(ok)
-            if(!ok)return "Odrzucono połączenie — nie utworzono podpisu nowej płatności"
-            status.text="Uwierzytelnianie i weryfikacja płatności…"
+            if(!ok){
+                try { session.accept(false) }catch(e:CancellationException){throw e}catch(_:Exception){}
+                return PaymentScreenResult.cancelled()
+            }
+            session.accept(true)
+            status.text="Weryfikowanie płatności…"
+            hint.text="Poczekaj na potwierdzenie operacji. Nie zamykaj aplikacji."
             return action(session)
-        } finally { adapter.close();radio=null;connectionToken=null }
+        } finally {
+            radar.setScanning(false);discoveryCancel=null;adapter.close();radio=null;connectionToken=null
+        }
     }
     private suspend fun ask(title:String,message:String,positive:String="Potwierdź",negative:String="Anuluj"):Boolean=withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { c ->
@@ -1397,7 +1512,7 @@ class WalletActivity:Activity() {
                 setup.config()==null && online())activateNewWallet()
             return
         }
-        if(justRegistered)return
+        if(justRegistered||paymentResult!=null)return
         if(pendingIssuerSync && online()) {
             pendingIssuerSync=false
             val config=setup.config()

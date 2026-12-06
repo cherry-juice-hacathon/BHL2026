@@ -69,3 +69,7 @@ Native Android vectors are derived directly from `svg/LogoUp.svg`, `svg/LogoUpTe
 ### API compatibility and icon alignment
 
 The hardware onboarding screen now requests a disposable challenge and sends public attestation evidence for StrongBox/TEE to the issuer. Only its explicit binary verdict is displayed (Kompatybilne/Niekompatybilne); unavailable API or missing lock is a retry state. This supersedes previous local diagnostic UI descriptions; real registration still independently validates fresh attestation and keeps profile selection unchanged. Centered icon/label groups, equal padding, centered navigation and back vectors. Requires updated backend and physical UI verification.
+
+### Payment discovery and results
+
+Remove raised navigation shadow; keep flat outlined navigation. Dedicated nearby search uses three pulsing rings (decorative, not proximity measurement), real receiver/payer search status, cancellation before peer authentication and no fabricated device. Respect disabled system animations and stop animation on detach/window hide/peer discovery. Result screens map verified PaymentEngine outcomes to success, pending, cancellation or error; never infer delivery from a connection. Amounts come from the confirmed payer amount or accepted coin; uncertain transfers retain existing recovery controls and warn against resending. No auto-sync replaces the visible result.
