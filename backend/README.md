@@ -67,7 +67,7 @@ The authenticated, read-only `Próby rejestracji` tab shows the newest 10,000 re
 
 ### Sandbox funding (PayU)
 
-All transactions are test-only, including the displayed PLN balance. The gateway is hard-coded to https://secure.snd.payu.com; no production URL or production payment mode is supported. TEST issuance fails closed when PayU is not configured. Existing committed exact mint retries still work; free issuance is available only in the isolated MOCK fixture mode without PayU.
+All transactions are test-only, including the displayed PLN balance. The gateway is hard-coded to https://secure.snd.payu.com; hosted checkout accepts only HTTPS https://secure.snd.payu.com and https://merch-prod.snd.payu.com (the latter was observed in live Sandbox). Provider NEW is normalized to PENDING; no production URL or production payment mode is supported. TEST issuance fails closed when PayU is not configured. Existing committed exact mint retries still work; free issuance is available only in the isolated MOCK fixture mode without PayU.
 
 Configure:
 - PAYU_SANDBOX_POS_ID — test POS ID (for public PLN demo use the current value in the official sandbox docs).
