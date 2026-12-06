@@ -21,8 +21,8 @@ export function validate(t:T,v:Cbor):Cbor{
  case 'bundle':{const a=f(8);const types: (T|null)[]=['mint','tx','offer','proof',null,'binding','wallet','signedPolicy'];let nodes=0;a.forEach((x,i)=>{const m=dict(x);if(i<2)nodes+=m.size;for(const y of m.values())if(types[i])validate(types[i]!,y);else bin(y,1,32768);});check(nodes<=4096);break;}
  case 'policy':{const a=f(10);a.slice(0,9).forEach(u);uint(a[9]);break;}
  case 'signedPolicy':signed('policy');break;
- case 'model':{const a=f(v instanceof Map&&v.size===6?6:4);str(a[0]);str(a[1]);const p=arr(a[2],1,2).map(x=>uint(x));check(p.every(x=>x===1n||x===2n)&&new Set(p).size===p.length);check([0n,1n].includes(uint(a[3])));if(a.length===6){check(p.length===1&&[1n,2n].includes(uint(a[4]))&&[0n,1n].includes(uint(a[5])));}break;}
- case 'revokedModel':{const a=f(v instanceof Map&&v.size===4?4:3);str(a[0]);str(a[1]);check([1n,2n].includes(uint(a[2])));if(a.length===4)check([1n,2n].includes(uint(a[3])));break;}
+ case 'model':{const a=f(6);str(a[0]);str(a[1]);const p=arr(a[2],1,2).map(x=>uint(x));check(p.every(x=>x===1n||x===2n)&&new Set(p).size===p.length);check([0n,1n].includes(uint(a[3])));check(p.length===1&&[1n,2n].includes(uint(a[4]))&&[0n,1n].includes(uint(a[5])));break;}
+ case 'revokedModel':{const a=f(4);str(a[0]);str(a[1]);check([1n,2n].includes(uint(a[2])));check([1n,2n].includes(uint(a[3])));break;}
  case 'trustBody':{const a=f(11);u(a[0]);id(a[1]);u(a[2]);arr(a[3],1).forEach(spki);arr(a[4],1).forEach(x=>bin(x,1,32768));validate('signedPolicy',a[5]);list('model',a[6]);arr(a[7]).forEach(x=>bin(x,1,32));list('revokedModel',a[8]);arr(a[9]).forEach(id);arr(a[10]).forEach(id);break;}
  case 'trust':signed('trustBody');break;
  case 'redeemBody':{const a=f(5);ver(a);a.slice(2).forEach(id);break;}
