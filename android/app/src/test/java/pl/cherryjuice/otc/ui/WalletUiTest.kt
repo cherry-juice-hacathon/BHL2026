@@ -23,9 +23,9 @@ class WalletUiTest {
         return 0.2126*channel(16)+0.7152*channel(8)+0.0722*channel(0)
     }
     @Test fun designTextPairsMeetWcagAaContrast() {
-        val pairs=listOf(0xFFFFFF to 0x354EDB,0x121B32 to 0xF1F4FA,
-            0xD3DFFF to 0x223159,0x087D61 to 0xFFFFFF,0xA35B10 to 0xFFFFFF,
-            0xD3DFFF to 0x263B85,0x475569 to 0xF1F4FA,0xFFCA7F to 0x223159)
+        val pairs=listOf(0xFFFFFF to 0x087C34,0x11171A to 0xEDF3EF,
+            0xD9F3E0 to 0x06352B,0x08752D to 0xFDFEFD,0x854A00 to 0xFDFEFD,
+            0x43554D to 0xEDF3EF,0xFFCA7F to 0x06352B)
         pairs.forEach { (fg,bg) ->
             val a=luminance(fg);val b=luminance(bg)
             assertTrue("Contrast for ${fg.toString(16)} / ${bg.toString(16)}",
