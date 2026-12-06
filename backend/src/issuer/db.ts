@@ -15,6 +15,7 @@ export class LedgerDb{
  CREATE TABLE IF NOT EXISTS nodes(id TEXT PRIMARY KEY,kind TEXT NOT NULL,body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS coins(id TEXT PRIMARY KEY,origin TEXT NOT NULL,wallet TEXT NOT NULL,key_id TEXT NOT NULL,amount TEXT NOT NULL,output BLOB NOT NULL,hardware TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS coins_wallet ON coins(wallet);
+ CREATE INDEX IF NOT EXISTS coins_variant ON coins(json_extract(hardware,'$.brand'),json_extract(hardware,'$.model'),json_extract(hardware,'$.profile'),json_extract(hardware,'$.usageLimit'));
  CREATE TABLE IF NOT EXISTS issuer_keys(key_id TEXT PRIMARY KEY,mint TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS spends(coin TEXT PRIMARY KEY,spend TEXT NOT NULL,kind TEXT NOT NULL,evidence BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS conflict_spends(coin TEXT NOT NULL,spend TEXT NOT NULL,kind TEXT NOT NULL,evidence BLOB NOT NULL,PRIMARY KEY(coin,spend));
