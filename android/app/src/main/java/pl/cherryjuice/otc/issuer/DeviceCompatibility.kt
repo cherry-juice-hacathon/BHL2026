@@ -20,7 +20,7 @@ internal object DeviceCompatibility {
         val spki=KeyPairGenerator.getInstance("EC").apply{
             initialize(ECGenParameterSpec("secp256r1"))
         }.generateKeyPair().public.encoded
-        val reply=decode(client.registrationChallenge(record(b(cfg.networkId),bytes(spki),Cbor.Text(cfg.pseudonym))))
+        val reply=CborCodec.decode(client.registrationChallenge(record(Cbor.Bstr(cfg.networkId),bytes(spki),Cbor.Text(cfg.pseudonym)))).dict()
         require(reply.values.keys==setOf(uint(0)))
         val challenge=reply[0].bytesValue().copy()
         require(challenge.size==32)
@@ -34,10 +34,10 @@ internal object DeviceCompatibility {
             catch(e:Exception){ /* No usable proof for this profile; issuer decides based on submitted evidence. */ }
         }
         ensureActive()
-        parseVerdict(client.deviceCompatibility(record(b(cfg.networkId),bytes(spki),bytes(challenge),Cbor.Arr(candidates))))
+        parseVerdict(client.deviceCompatibility(record(Cbor.Bstr(cfg.networkId),bytes(spki),bytes(challenge),Cbor.Arr(candidates))))
     }
     internal fun parseVerdict(raw:ByteArray):Boolean {
-        val result=decode(raw)
+        val result=CborCodec.decode(raw).dict()
         require(result.values.keys==setOf(uint(0)))
         return when(result[0].uintValue()){0uL->false;1uL->true;else->error("Invalid compatibility verdict")}
     }

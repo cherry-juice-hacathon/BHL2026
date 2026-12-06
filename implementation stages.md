@@ -94,3 +94,5 @@ Every implementation PR must update **Implemented** and **To implement** separat
 - Device compatibility API and Android UI (PR #38): disposable challenge, exact model/profile/405 issuer policy, single-use challenge, no wallet insertion; Kompatybilne/Niekompatybilne only after explicit API verdict; retry for unavailable API/lock. Centered icon/label groups and navigation. CI, backend deployment and physical device checks pending.
 
 - PR #38 payment UX follow-up: remove nav elevation, lifecycle-aware discovery pulse and explicit cancellation, typed result screens for delivered/received/pending/cancelled/error, protect pending transfer state and pause sync while result shown. Fixed missing CBOR imports from earlier Android CI. Backend CI previously passed; repeat Android CI and physical two-device/animation checks pending.
+
+- PR #38 CI follow-up: use explicit CborCodec/CBOR byte string and identifier formatting rather than relying on wallet-only helpers. Android CI rerun pending.
