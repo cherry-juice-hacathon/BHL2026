@@ -102,8 +102,8 @@ object ProtocolSchema {
             }
             Type.POLICY -> { val f=fields(value,10); (0..8).forEach { unsigned(f[it],true) }; unsigned(f[9]) }
             Type.SIGNED_POLICY -> signed(Type.POLICY)
-            Type.MODEL_RULE -> { val f=fields(value,if((value as? Cbor.Dict)?.values?.size==6)6 else 4); text(f[0]); text(f[1]); val profiles=array(f[2],1,2).map { unsigned(it) }; require(profiles.all { it in setOf(1uL,2uL) } && profiles.distinct().size==profiles.size); number(f[3],setOf(0uL,1uL)); if(f.size==6){require(profiles.size==1);number(f[4],setOf(1uL,2uL));number(f[5],setOf(0uL,1uL))} }
-            Type.REVOKED_MODEL -> { val f=fields(value,if((value as? Cbor.Dict)?.values?.size==4)4 else 3); text(f[0]); text(f[1]); number(f[2],setOf(1uL,2uL));if(f.size==4)number(f[3],setOf(1uL,2uL)) }
+            Type.MODEL_RULE -> { val f=fields(value,6); text(f[0]); text(f[1]); val profiles=array(f[2],1,2).map { unsigned(it) }; require(profiles.all { it in setOf(1uL,2uL) } && profiles.distinct().size==profiles.size); number(f[3],setOf(0uL,1uL)); require(profiles.size==1);number(f[4],setOf(1uL,2uL));number(f[5],setOf(0uL,1uL)) }
+            Type.REVOKED_MODEL -> { val f=fields(value,4); text(f[0]); text(f[1]); number(f[2],setOf(1uL,2uL));number(f[3],setOf(1uL,2uL)) }
             Type.TRUST_BODY -> {
                 val f=fields(value,11); unsigned(f[0],true); id(f[1]); unsigned(f[2],true)
                 array(f[3],1).forEach(::spki); array(f[4],1).forEach { b(it,1,32768) }
