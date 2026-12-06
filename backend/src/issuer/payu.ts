@@ -65,7 +65,7 @@ export class PayuGateway{
 export function validNotification(raw:Buffer,header:string|undefined,secondKey:string):boolean{
  if(!header||header.length>1024||raw.length>65536)return false;
  const parts=new Map<string,string>();
- for(const part of header.split(';')){const i=part.indexOf('=');if(i<=0)return false;const k=part.slice(0,i).trim(),v=part.slice(i+1).trim();if(parts.has(k))return false;parts.set(k,v);}
+ for(const part of header.split(';')){if(!part.trim())continue;const i=part.indexOf('=');if(i<=0)return false;const k=part.slice(0,i).trim(),v=part.slice(i+1).trim();if(parts.has(k))return false;parts.set(k,v);}
  const sig=parts.get('signature')??'';
  if(parts.get('algorithm')!=='MD5'||parts.get('content')!=='DOCUMENT'||!/^[a-f0-9]{32}$/i.test(sig))return false;
  return timingSafeEqual(Buffer.from(sig,'hex'),createHash('md5').update(raw).update(secondKey,'utf8').digest());
@@ -89,14 +89,16 @@ export class PayuTopups{
   const row=this.db.tx(()=>{
    let existing=this.row(id);
    if(existing){check(existing.wallet===wallet&&existing.amount===amount.toString()&&existing.pos_id===cfg.posId);return existing;}
-   check(!this.issuer.issuancePaused(),'Issuance paused');check(amount<=uint(at(this.issuer.cfg.policy,1)));
+   if(this.issuer.issuancePaused()||amount>uint(at(this.issuer.cfg.policy,1)))return null;
    const total=BigInt(this.db.get('SELECT total FROM issuance WHERE wallet=?',wallet)?.total??'0');
    const held=this.db.all('SELECT c.amount FROM coins c LEFT JOIN spends s ON c.id=s.coin WHERE c.wallet=? AND s.coin IS NULL',wallet).reduce((n,x)=>n+BigInt(x.amount),0n);
-   check(total+amount<=this.issuer.walletBudget(wallet)&&held+amount<=uint(at(this.issuer.cfg.policy,3)),'Wallet limit');
+   if(total+amount>this.issuer.walletBudget(wallet)||held+amount>uint(at(this.issuer.cfg.policy,3)))return null;
    check(!this.db.get("SELECT id FROM payu_topups WHERE wallet=? AND state NOT IN ('CANCELED','CONSUMED')",wallet),'Existing pending top-up');
    this.db.run("INSERT INTO payu_topups(id,wallet,amount,pos_id,state,created,updated) VALUES(?,?,?,?,'CREATING',?,?)",id,wallet,amount.toString(),cfg.posId,now(),now());
    return this.row(id)!;
   });
+  // A definite pre-order policy refusal has no external side effect; the client may choose another amount.
+  if(row===null)return rec(Buffer.from(id,'hex'),amount,'REJECTED','');
   if(row.provider_order)return this.response(await this.refresh(row));
   if(row.state!=='CREATING')return this.response(row);
   // Persist the unique extOrderId before contacting PayU. Retries reuse it, never create a new logical order.
