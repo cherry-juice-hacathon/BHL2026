@@ -50,7 +50,7 @@ export class Issuer{
  /** Demo only: keep trust version monotonic so old clients cannot roll back their trust cache. */
  resetDemo(){
   check(this.cfg.allowDemoReset===true,'Demo reset disabled');
-  const tables=['registration_attempts','registration_diagnostics','variant_registrations','wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','model_variants','admin_notes','wallet_limits','admin_settings','revoked_serials','outbox','chunks','reports','issuance'] as const;
+  const tables=['payu_mint_claims','payu_topups','registration_attempts','registration_diagnostics','variant_registrations','wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','model_variants','admin_notes','wallet_limits','admin_settings','revoked_serials','outbox','chunks','reports','issuance'] as const;
   this.db.sql.exec('PRAGMA secure_delete=ON');
   const version=this.db.tx(()=>{
    const actual=this.db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'meta'").map(x=>x.name).sort();
@@ -130,10 +130,17 @@ export class Issuer{
  const old=this.db.get('SELECT * FROM wallets WHERE id=?',wid);
  if(old){if(old.revoked&&audit)audit.reason='WALLET_REVOKED';check(!old.revoked&&old.name===n&&bytes(old.spki).equals(p));this.recordVariantRegistration(wid,hardware);return rec(decode(bytes(old.cert)),this.trust());}
  check(!ch.used);const body=rec(1n,this.network,p,1n,n);const cert=rec(...fields(body,5),sign(this.cfg.key,domain('OTC/WALLET-CERT/v1',body)));this.db.run('INSERT INTO wallets(id,spki,cert,name) VALUES(?,?,?,?)',wid,p,encode(cert),n);this.recordVariantRegistration(wid,hardware);this.db.run('UPDATE registration SET used=1 WHERE challenge=?',c.toString('hex'));return rec(cert,this.trust());});}
- mintChallenge(v:Cbor){const [body,sig,cert]=fields(v,3),[net,wallet,request,amount]=fields(body,4);check(bin(net).equals(this.network));const a=uint(amount,true);check(a<=uint(at(this.cfg.policy,1)));const rid=hex(request);
+ mintChallenge(v:Cbor){const [body,sig,cert]=fields(v,3),[net,wallet,request,amount,topup]=fields(body,body instanceof Map&&body.size===5?5:4);const paidId=topup===undefined?undefined:hex(topup);const freeMock=this.cfg.attestation.mock&&!this.cfg.payu;check(bin(net).equals(this.network));const a=uint(amount,true);check(a<=uint(at(this.cfg.policy,1)));const rid=hex(request);
  verify(bin(at(cert,2),1,512),domain('OTC/MINT-CHALLENGE/v1',body),bin(sig,8,72));
- return this.db.tx(()=>{const w=this.registered(cert);check(hex(wallet)===w);const old=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);if(old){check(old.amount===a.toString()&&(old.result||old.expires>=now()));return rec(bin(request),bytes(old.challenge));}
- check(this.db.get('SELECT COUNT(*) AS n FROM mint_requests WHERE wallet=? AND result IS NULL AND expires>=?',w,now()).n<32);const c=nonce();this.db.run('INSERT INTO mint_requests(wallet,request,amount,challenge,expires) VALUES(?,?,?,?,?)',w,rid,a.toString(),c,now()+300);return rec(bin(request),c);});}
+ return this.db.tx(()=>{const w=this.registered(cert);check(hex(wallet)===w);const old=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);if(old){check(old.amount===a.toString()&&(old.result||old.expires>=now()));const claim=this.db.get('SELECT topup FROM payu_mint_claims WHERE wallet=? AND request=?',w,rid);check((claim?.topup??undefined)===paidId);if(!old.result&&!freeMock){check(this.cfg.payu&&paidId,'PayU top-up required');this.paidTopup(w,paidId,a);}return rec(bin(request),bytes(old.challenge));}
+ if(!freeMock||paidId!==undefined){check(this.cfg.payu&&paidId,'PayU top-up required');this.paidTopup(w,paidId,a);}
+ check(this.db.get('SELECT COUNT(*) AS n FROM mint_requests WHERE wallet=? AND result IS NULL AND expires>=?',w,now()).n<32);const c=nonce();this.db.run('INSERT INTO mint_requests(wallet,request,amount,challenge,expires) VALUES(?,?,?,?,?)',w,rid,a.toString(),c,now()+300);if(paidId!==undefined)this.db.run('INSERT INTO payu_mint_claims VALUES(?,?,?)',w,rid,paidId);return rec(bin(request),c);});}
+ /** Only a confirmed, unconsumed sandbox order of the exact wallet and amount funds ISSUE. */
+ paidTopup(wallet:string,id:string,amount:bigint){
+  const row=this.db.get('SELECT * FROM payu_topups WHERE id=? AND wallet=?',id,wallet);
+  check(row&&row.state==='COMPLETED'&&row.amount===amount.toString()&&row.pos_id===this.cfg.payu?.posId&&row.provider_order,'Confirmed PayU top-up required');
+  return row;
+ }
  /** Shared current-policy gate for registration, ISSUE and REFRESH. */
  freshAttestation(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer,observe?:(variant:AttestedVariant)=>void):Hardware{
   try {
@@ -170,12 +177,13 @@ export class Issuer{
  return this.db.tx(()=>{check(this.registered(cert,false)===w);const req=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);// Unknown requests are not safe to replace: a reset may have removed a committed result.
  check(req&&req.amount===a.toString()&&bytes(req.challenge).equals(bin(challenge)));
  if(req.result){check(bytes(req.body).equals(raw),'Different request with same ID');return decode(bytes(req.result));}
- this.registered(cert);check(!this.issuancePaused(),'Issuance paused');if(req.expires<now())throw new ExpiredMintChallenge();check(a<=uint(at(this.cfg.policy,1)));check(uint(at(out,0))===a&&hex(at(out,3))===w);
+ this.registered(cert);const claim=this.db.get('SELECT topup FROM payu_mint_claims WHERE wallet=? AND request=?',w,rid);if(!this.cfg.attestation.mock||this.cfg.payu||claim){check(claim&&this.cfg.payu,'PayU top-up required');this.paidTopup(w,claim.topup,a);}check(!this.issuancePaused(),'Issuance paused');if(req.expires<now())throw new ExpiredMintChallenge();check(a<=uint(at(this.cfg.policy,1)));check(uint(at(out,0))===a&&hex(at(out,3))===w);
  const fragment=decode(bin(fragmentRaw,1,1048576));validate('bundle',fragment);check(dict(at(fragment,0)).size===0&&dict(at(fragment,1)).size===0&&dict(at(fragment,2)).size===0);
  const hardware=this.output(out,fragment,true,bin(challenge));const total=BigInt(this.db.get('SELECT total FROM issuance WHERE wallet=?',w)?.total??'0');
  check(total+a<=this.walletBudget(w),'Demo cumulative issuance budget');
  const held=this.db.all('SELECT c.amount FROM coins c LEFT JOIN spends s ON c.id=s.coin WHERE c.wallet=? AND s.coin IS NULL',w).reduce((n,x)=>n+BigInt(x.amount),0n);check(held+a<=uint(at(this.cfg.policy,3)));
  const m=this.createMint(out,fragment,hardware);const result=rec(m.coin,m.bundle);
+ if(claim)check(Number(this.db.run("UPDATE payu_topups SET state='CONSUMED',consumed_request=?,updated=? WHERE id=? AND wallet=? AND state='COMPLETED'",rid,now(),claim.topup,w).changes)===1,'PayU top-up already consumed');
  this.db.run('INSERT INTO issuance(wallet,total) VALUES(?,?) ON CONFLICT(wallet) DO UPDATE SET total=excluded.total',w,(total+a).toString());
  this.db.run('UPDATE mint_requests SET body=?,result=? WHERE wallet=? AND request=?',raw,encode(result),w,rid);return result;});}
 }

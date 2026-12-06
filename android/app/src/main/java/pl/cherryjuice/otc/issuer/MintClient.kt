@@ -10,16 +10,16 @@ import pl.cherryjuice.otc.proof.*
 import pl.cherryjuice.otc.protocol.*
 import pl.cherryjuice.otc.wallet.*
 
-/** Durable, exact-request retry for a test-only issuer ISSUE operation. */
+/** Durable, exact-request retry for a sandbox-funded issuer ISSUE operation. */
 class MintClient(private val context:Context,private val setup:LocalSetup,private val runtime:WalletRuntime) {
     private fun sign(msg:ByteArray)=WalletKeyStore(context).sign(runtime.identity.alias,msg)
-    suspend fun mint(amount:ULong):Bytes=withContext(Dispatchers.IO) {
+    suspend fun mint(amount:ULong,topupId:Bytes):Bytes=withContext(Dispatchers.IO) {
         val c=requireNotNull(setup.config());val client=IssuerHttpClient(c.url)
         val t=runtime.trust.current().snapshot;val pol=ProofPolicy.from(t.currentSignedPolicy[0].dict())
-        require(amount in 1uL..pol.maxOutput && runtime.identity.walletId !in t.revokedWallets)
+        require(topupId.size==32 && amount in 1uL..pol.maxOutput && runtime.identity.walletId !in t.revokedWallets)
         suspend fun fresh():Pair<String,ByteArray> {
             val requestId=ProtocolIds.nonce()
-            val challengeBody=record(b(c.networkId),b(runtime.identity.walletId),b(requestId),Cbor.UInt(amount))
+            val challengeBody=record(b(c.networkId),b(runtime.identity.walletId),b(requestId),Cbor.UInt(amount),b(topupId))
             val challengeMsg=domain("OTC/MINT-CHALLENGE/v1",challengeBody)
             val reply=decode(client.mintChallenge(record(challengeBody,bytes(sign(challengeMsg)),runtime.identity.cert)))
             require(reply.values.keys==setOf(uint(0),uint(1)) && reply[0].bytesValue()==requestId)

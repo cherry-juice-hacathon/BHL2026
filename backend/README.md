@@ -63,3 +63,23 @@ The admin panel's `Usuń profil` action deletes only an exact panel-managed bran
 
 ### Registration attempt audit
 The authenticated, read-only `Próby rejestracji` tab shows the newest 10,000 retained issuer-side events (100 per page): challenge issuance, registration success or rejection, and signed local Android profile diagnostics. The latter use a wallet-key signature, live challenge and at most one report per requested profile per challenge; they never grant admission or create wallets. When evidence passes certificate, challenge and hardware checks up to device identity extraction, the actual attested brand/model/profile/405 is displayed; otherwise local identifiers are marked client-reported. A local error code is a client report even when its hardware identity is attested. No raw chains, signatures or request bodies are stored in the audit. Offline/network failures and failures before obtaining a challenge may never reach the issuer. The audit is operational, not a financial ledger; deleting an unused device variant does not erase its unsuccessful attempt logs.
+
+
+### Sandbox funding (PayU)
+
+All transactions are test-only, including the displayed PLN balance. The gateway is hard-coded to https://secure.snd.payu.com; no production URL or production payment mode is supported. TEST issuance fails closed when PayU is not configured. Existing committed exact mint retries still work; free issuance is available only in the isolated MOCK fixture mode without PayU.
+
+Configure:
+- PAYU_SANDBOX_POS_ID — test POS ID (for public PLN demo use the current value in the official sandbox docs).
+- PAYU_SANDBOX_CLIENT_ID — defaults to POS ID.
+- PAYU_SANDBOX_CLIENT_SECRET_FILE — mounted secret file, OAuth client secret.
+- PAYU_SANDBOX_SECOND_KEY_FILE — mounted secret file, notification second key.
+- PAYU_PUBLIC_BASE_URL — public HTTPS origin of the issuer, e.g. https://unplugpay.p4tkry.pl.
+
+Use a separate Sandbox shop/POS for reliable isolated demonstrations. PayU provides a shared public PLN POS for test integration; its published credentials are NOT private, and other test users may affect shared orders. Configure automatic receipt in the sandbox POS to reach COMPLETED; WAITING_FOR_CONFIRMATION does not fund mint. Never use real card details; use the test data or simulated payment methods from https://developers.payu.com/europe/pl/docs/testing/sandbox/.
+
+Create orders with OAuth client_credentials, unique extOrderId, PLN and amount in grosz; disable server-side redirects. Callback POST /v1/topup/payu/notify verifies OpenPayu-Signature over the raw JSON and the second key, then independently retrieves the provider order via OAuth. Only matching COMPLETED orders authorize ISSUE. HTTPS browser return GET /v1/topup/payu/return is informational. Android also checks order status directly with the issuer, so delivery of a notification is not required once provider order ID is known. See https://developers.payu.com/europe/pl/docs/payment-flows/auth-and-order/ and https://developers.payu.com/europe/pl/docs/payment-flows/lifecycle/.
+
+SQLite adds payu_topups and payu_mint_claims without deleting existing data. The authenticated admin tab "Doładowania PayU" is read-only. Replaying a callback, reusing an order or creating a second mint challenge cannot cause additional issuance. A payment remains unconsumed if attestation, wallet limit or mint fails; retry with the same pending order. Existing per-wallet limits still apply (one output, max 200 PLN; cumulative issuer cap and wallet cap). Ambiguous provider create failures keep the same external ID and may need reconciliation in the PayU Sandbox panel if neither a response nor a notification arrives. One outstanding order per wallet. No automatic refunds, no live payments, no production reconciliation or payout integration. Reset demo deletes test orders in the local ledger; do not reset during checkout. PayU credentials stay on backend, not APK or git.
+
+Test end-to-end on a physical Android: configure backend, build current APK, choose a test amount, open hosted checkout, complete a simulated test payment, return and check status. Verify admin state changes to COMPLETED then CONSUMED, and that balance increases only after the attested coin is imported. Check canceled and repeated operations, loss of network and app restart. CI mocks the provider; live sandbox verification remains separate.
