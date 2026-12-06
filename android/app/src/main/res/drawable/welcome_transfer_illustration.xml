@@ -1,0 +1,32 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="200dp" android:viewportWidth="320" android:viewportHeight="200">
+    <!-- Quiet orbital lines behind the two devices. -->
+    <path android:fillColor="#00000000" android:strokeColor="#397B59" android:strokeWidth="1" android:pathData="M160,9 A91,91 0,1 1,160,191 A91,91 0,1 1,160,9 Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#397B59" android:strokeWidth="1" android:pathData="M160,25 A75,75 0,1 1,160,175 A75,75 0,1 1,160,25 Z"/>
+    <path android:fillColor="#19CE36" android:pathData="M251,33 A3,3 0,1 1,251,39 A3,3 0,1 1,251,33 Z M57,155 A3,3 0,1 1,57,161 A3,3 0,1 1,57,155 Z"/>
+    <group android:rotation="-9" android:pivotX="104" android:pivotY="100">
+        <path android:fillColor="#042822" android:pathData="M69,24 H139 Q151,24 151,36 V169 Q151,181 139,181 H69 Q57,181 57,169 V36 Q57,24 69,24 Z"/>
+        <path android:fillColor="#FDFEFD" android:pathData="M68,18 H136 Q148,18 148,30 V162 Q148,174 136,174 H68 Q56,174 56,162 V30 Q56,18 68,18 Z"/>
+        <path android:fillColor="#E8F4EC" android:pathData="M69,25 H135 Q141,25 141,31 V161 Q141,167 135,167 H69 Q63,167 63,161 V31 Q63,25 69,25 Z"/>
+        <path android:fillColor="#06352B" android:pathData="M92,31 H112 Q115,31 115,34 Q115,37 112,37 H92 Q89,37 89,34 Q89,31 92,31 Z"/>
+        <path android:fillColor="#06352B" android:pathData="M77,51 H127 Q133,51 133,57 V101 Q133,107 127,107 H77 Q71,107 71,101 V57 Q71,51 77,51 Z"/>
+        <path android:fillColor="#19CE36" android:pathData="M102,62 A17,17 0,1 1,102,96 A17,17 0,1 1,102,62 Z"/>
+        <path android:fillColor="#00000000" android:strokeColor="#06352B" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M102,89 V70 M95,77 L102,70 L109,77"/>
+        <path android:fillColor="#C5DACC" android:pathData="M73,117 H130 V122 H73 Z M73,129 H118 V134 H73 Z"/>
+        <path android:fillColor="#087C34" android:pathData="M80,144 H124 Q131,144 131,151 Q131,158 124,158 H80 Q73,158 73,151 Q73,144 80,144 Z"/>
+    </group>
+    <group android:rotation="9" android:pivotX="216" android:pivotY="103">
+        <path android:fillColor="#042822" android:pathData="M181,26 H251 Q263,26 263,38 V171 Q263,183 251,183 H181 Q169,183 169,171 V38 Q169,26 181,26 Z"/>
+        <path android:fillColor="#FDFEFD" android:pathData="M180,20 H248 Q260,20 260,32 V164 Q260,176 248,176 H180 Q168,176 168,164 V32 Q168,20 180,20 Z"/>
+        <path android:fillColor="#EDF3EF" android:pathData="M181,27 H247 Q253,27 253,33 V163 Q253,169 247,169 H181 Q175,169 175,163 V33 Q175,27 181,27 Z"/>
+        <path android:fillColor="#06352B" android:pathData="M204,33 H224 Q227,33 227,36 Q227,39 224,39 H204 Q201,39 201,36 Q201,33 204,33 Z"/>
+        <path android:fillColor="#FFFFFF" android:pathData="M189,53 H239 Q245,53 245,59 V103 Q245,109 239,109 H189 Q183,109 183,103 V59 Q183,53 189,53 Z"/>
+        <path android:fillColor="#D9F3E0" android:pathData="M214,64 A17,17 0,1 1,214,98 A17,17 0,1 1,214,64 Z"/>
+        <path android:fillColor="#00000000" android:strokeColor="#08752D" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M214,72 V91 M207,84 L214,91 L221,84"/>
+        <path android:fillColor="#C5DACC" android:pathData="M185,119 H242 V124 H185 Z M185,131 H230 V136 H185 Z"/>
+        <path android:fillColor="#087C34" android:pathData="M192,146 H236 Q243,146 243,153 Q243,160 236,160 H192 Q185,160 185,153 Q185,146 192,146 Z"/>
+    </group>
+    <path android:fillColor="#06352B" android:strokeColor="#79B591" android:strokeWidth="1.5" android:pathData="M160,64 A37,37 0,1 1,160,138 A37,37 0,1 1,160,64 Z"/>
+    <path android:fillColor="#19CE36" android:pathData="M160,70 A31,31 0,1 1,160,132 A31,31 0,1 1,160,70 Z"/>
+    <path android:fillColor="#00000000" android:strokeColor="#042822" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M143,94 H177 M169,86 L177,94 L169,102 M177,108 H143 M151,100 L143,108 L151,116"/>
+</vector>

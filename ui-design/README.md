@@ -41,3 +41,7 @@ On the issuer registration screen, show a concise red reason for activation fail
 ### Web issuer console
 
 The web console uses the implemented mobile palette (#14234B, #354EDB, #F1F4FA, #121B32, #087D61, #A35B10), system sans serif and rounded panels/buttons. Responsive navigation, overview metrics and data tables, password-only authentication, explicit confirmation before administrative mutations. Amounts use OTC test units and ledger views distinguish known state from unknown offline transfers.
+
+### First-run landing (PR #28)
+
+Dedicated gradient welcome screen with a compact brand header, original two-phone vector illustration, prominent offline-payment headline, and a rounded light activation sheet containing a flat green CTA. Native scalable text and scrollable content; no simulated financial data or claims of hardware qualification. The existing hardware check follows the CTA unchanged.

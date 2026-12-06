@@ -699,6 +699,58 @@ class WalletActivity:Activity() {
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { RegistrationErrors.userMessage(e) }
     }
+    /** Dedicated first-run landing; setup and device qualification are unchanged. */
+    private fun renderWelcome(message:String) {
+        screen()
+        root.setPadding(dp(24),dp(20),dp(24),dp(20))
+        val brand=row().apply {gravity=Gravity.CENTER_VERTICAL}
+        val brandMark=ImageView(this).apply {
+            setImageResource(pl.cherryjuice.otc.debug.R.drawable.ic_transfer)
+            setColorFilter(Color.rgb(25,206,54))
+            background=rounded(Color.rgb(4,40,34),16,Color.rgb(71,132,99))
+            setPadding(dp(10),dp(10),dp(10),dp(10))
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        brand.addView(brandMark,LinearLayout.LayoutParams(dp(48),dp(48)))
+        val brandName=TextView(this).apply {
+            text="UnplugPay";textSize=26f;setTextColor(surface)
+            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+            letterSpacing=-0.035f
+        }
+        brand.addView(brandName,LinearLayout.LayoutParams(-2,-2).apply{leftMargin=dp(12)})
+        space(20)
+        val art=ImageView(this).apply {
+            setImageResource(pl.cherryjuice.otc.debug.R.drawable.welcome_transfer_illustration)
+            scaleType=ImageView.ScaleType.FIT_CENTER
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(art,LinearLayout.LayoutParams(-1,dp(190)))
+        space(12)
+        val eyebrow=text("PŁATNOŚCI OFFLINE",12f,Color.rgb(217,243,224),bold=true)
+        eyebrow.letterSpacing=.15f
+        val title=text("Płać. Nawet\nbez internetu.",40f,surface,bold=true)
+        title.letterSpacing=-.045f
+        title.setLineSpacing(0f,1.02f)
+        text("Wysyłaj i odbieraj środki bezpośrednio między telefonami, także gdy sieć jest niedostępna.",17f,pale)
+        status=text(message,16f,pale)
+        status.visibility=if(message.isBlank())View.GONE else View.VISIBLE
+        status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+        root.addView(View(this),LinearLayout.LayoutParams(1,dp(18),1f))
+        val footer=LinearLayout(this).apply {
+            orientation=LinearLayout.VERTICAL
+            background=rounded(surface,32)
+            setPadding(dp(18),dp(16),dp(18),dp(12))
+        }
+        root.addView(footer,LinearLayout.LayoutParams(-1,-2))
+        text("Przygotuj portfel na każdą sytuację",18f,ink,footer,true)
+        text("Internet jest potrzebny tylko do pierwszej rejestracji i operacji online.",14f,mutedInk,footer)
+        val start=button("Utwórz portfel",target=footer){goStep(Step.HARDWARE)}
+        start.minimumHeight=dp(60);start.minHeight=dp(60)
+        val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_forward)?.mutate()
+        arrow?.setBounds(0,0,dp(22),dp(22));arrow?.setTint(surface)
+        start.setCompoundDrawables(null,null,arrow,null)
+    }
+
     private fun renderSetup(c:SetupConfig?,message:String) {
         hardwareCheck?.cancel();hardwareCheck=null
         if(c!=null) {
@@ -725,7 +777,8 @@ class WalletActivity:Activity() {
             // Retrying performs the full check again; do not dump Android declarations here.
             return
         }
-        screen(step!=Step.WELCOME)
+        if(step==Step.WELCOME) {renderWelcome(message);return}
+        screen(true)
         text("UnplugPay",28f,bold=true)
         if(step!=Step.WELCOME) {
             val index=step.ordinal
@@ -738,16 +791,7 @@ class WalletActivity:Activity() {
         }
         status=text(message,18f,muted)
         when(step) {
-            Step.WELCOME -> {
-                space(28)
-                val hero=panel();space(18,hero)
-                text("↔",76f,Color.WHITE,hero,true,true).importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                text("Płać. Nawet bez Internetu.",36f,Color.WHITE,hero,true,true)
-                text("Przesyłaj środki między telefonami i odbieraj je bez połączenia z siecią.",18f,pale,hero,center=true)
-                space(18,hero);space(16)
-                text("Jednorazowa rejestracja wymaga Internetu. Płatności później działają offline.",18f,pale)
-                button("Utwórz portfel"){goStep(Step.HARDWARE)}
-            }
+            Step.WELCOME -> Unit // Rendered separately above.
             Step.HARDWARE -> {
                 heading("Sprawdźmy Twój telefon","")
                 profileChoice=null
