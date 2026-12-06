@@ -1196,6 +1196,7 @@ class WalletActivity:Activity() {
                 setup.clearTopup()
                 "Doładowanie PayU potwierdzone · "+format(pending.amount)+" PLN testowe"
             }
+            TopupState.REJECTED -> {setup.clearTopup();"Doładowanie odrzucone przed utworzeniem płatności. Sprawdź limit portfela lub spróbuj później."}
             TopupState.CANCELED -> {setup.clearTopup();"Płatność PayU anulowana. Saldo bez zmian."}
             TopupState.CREATING -> "Tworzenie zamówienia niepotwierdzone. Sprawdź doładowanie ponownie — nie twórz drugiej płatności."
             TopupState.WAITING_FOR_CONFIRMATION -> "PayU oczekuje na potwierdzenie. Saldo bez zmian."
