@@ -70,7 +70,7 @@ class WalletActivity:Activity() {
         setColors(intArrayOf(Color.rgb(4,40,34),Color.rgb(6,58,45),Color.rgb(11,130,70)),floatArrayOf(0f,.62f,1f))
     }
     private var light=false
-        private val sheetTargets=java.util.WeakHashMap<LinearLayout,Boolean>()
+    private val sheetTargets=java.util.WeakHashMap<LinearLayout,Boolean>()
     private fun isLightTarget(target:LinearLayout):Boolean {
         var current:android.view.View?=target
         while(current!=null) {
@@ -112,7 +112,7 @@ class WalletActivity:Activity() {
         }
         window.setDecorFitsSystemWindows(false)
         screen()
-        text("UnplugPay",28f,bold=true)
+        brandWordmark()
         text("Twój portfel",14f,muted)
         status=text("Otwieranie portfela…",16f)
         work=scope.launch {
@@ -290,6 +290,19 @@ class WalletActivity:Activity() {
         }
     }
     // A compact, accessible header modeled on ui-design/screens/01-portfel.png.
+    /** Original SVG geometry exported as native VectorDrawable; light ink variant for dark surfaces. */
+    private fun brandImage(wordmark:Boolean,onDark:Boolean):ImageView=ImageView(this).apply {
+        setImageResource(if(wordmark) {
+            if(onDark)pl.cherryjuice.otc.debug.R.drawable.brand_wordmark_on_dark else pl.cherryjuice.otc.debug.R.drawable.brand_wordmark
+        } else {
+            if(onDark)pl.cherryjuice.otc.debug.R.drawable.brand_mark_on_dark else pl.cherryjuice.otc.debug.R.drawable.brand_mark
+        })
+        scaleType=ImageView.ScaleType.FIT_CENTER
+        contentDescription="UnplugPay"
+    }
+    private fun brandWordmark(target:LinearLayout=root,onDark:Boolean=!light,width:Int=188) {
+        target.addView(brandImage(true,onDark),LinearLayout.LayoutParams(dp(width),dp((width*292.5/1573).toInt())).apply{topMargin=dp(4);bottomMargin=dp(12)})
+    }
     private fun homeText(value:String,size:Float,color:Int,bold:Boolean=false)=TextView(this).apply {
         text=value;textSize=size;setTextColor(color);includeFontPadding=false
         typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)
@@ -304,10 +317,13 @@ class WalletActivity:Activity() {
         }
         target.addView(b,LinearLayout.LayoutParams(dp(44),dp(44)).apply{leftMargin=dp(4)})
     }
-    private fun homeHeader(target:LinearLayout,name:String,snapshot:Snapshot) {
+    private fun homeHeader(target:LinearLayout,snapshot:Snapshot) {
         val line=row(target)
-        val avatar=homeText(name.trim().firstOrNull()?.uppercase()?: "P",18f,surface,true).apply{gravity=Gravity.CENTER;contentDescription="Profil portfela"}
-        line.addView(avatar,LinearLayout.LayoutParams(dp(38),dp(44)))
+        val avatar=brandImage(false,true).apply{
+            background=rounded(Color.argb(26,255,255,255),16)
+            contentDescription="UnplugPay · profil portfela"
+        }
+        line.addView(avatar,LinearLayout.LayoutParams(dp(44),dp(44)))
         val info=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
         line.addView(info,LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(6);rightMargin=dp(4)})
         info.addView(homeText("Portfel osobisty",14f,surface,true))
@@ -346,7 +362,10 @@ class WalletActivity:Activity() {
             minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
             contentDescription="Wróć";setOnClickListener{back()}
         }
-        head.addView(backButton,LinearLayout.LayoutParams(dp(48),dp(48)));buttons.add(backButton)
+        val headerRow=row(head)
+        headerRow.addView(backButton,LinearLayout.LayoutParams(dp(48),dp(48)));buttons.add(backButton)
+        headerRow.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+        headerRow.addView(brandImage(false,true),LinearLayout.LayoutParams(dp(48),dp(48)))
         space(12,head)
         head.addView(homeText(title,32f,surface,true))
         space(8,head)
@@ -444,7 +463,7 @@ class WalletActivity:Activity() {
         }
         if(justRegistered) {
             screen()
-            text("UnplugPay",32f,bold=true)
+            brandWordmark()
             space(40)
             text("Portfel jest gotowy",34f,bold=true,center=true)
             text("Certyfikat portfela i pakiet zaufania zostały zweryfikowane.",18f,pale,center=true)
@@ -462,7 +481,7 @@ class WalletActivity:Activity() {
             root.setPadding(dp(8),dp(12),dp(8),0)
             val top=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(16),0)}
             root.addView(top,LinearLayout.LayoutParams(-1,-2))
-            homeHeader(top,c?.pseudonym.orEmpty(),snapshot)
+            homeHeader(top,snapshot)
             space(20,top)
             top.addView(homeText("Witaj, "+(c?.pseudonym?:""),32f,surface,true))
             status=text(message,14f,if(message.startsWith("Operacja niepotwierdzona"))Color.rgb(255,195,166) else pale,top)
@@ -922,21 +941,7 @@ class WalletActivity:Activity() {
     private fun renderWelcome(message:String) {
         screen()
         root.setPadding(dp(24),dp(20),dp(24),dp(20))
-        val brand=row().apply {gravity=Gravity.CENTER_VERTICAL}
-        val brandMark=ImageView(this).apply {
-            setImageResource(pl.cherryjuice.otc.debug.R.drawable.ic_transfer)
-            setColorFilter(Color.rgb(25,206,54))
-            background=rounded(Color.rgb(4,40,34),16,Color.rgb(71,132,99))
-            setPadding(dp(10),dp(10),dp(10),dp(10))
-            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        brand.addView(brandMark,LinearLayout.LayoutParams(dp(48),dp(48)))
-        val brandName=TextView(this).apply {
-            text="UnplugPay";textSize=26f;setTextColor(surface)
-            typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-            letterSpacing=-0.035f
-        }
-        brand.addView(brandName,LinearLayout.LayoutParams(-2,-2).apply{leftMargin=dp(12)})
+        brandWordmark(onDark=true,width=212)
         space(20)
         val art=ImageView(this).apply {
             setImageResource(pl.cherryjuice.otc.debug.R.drawable.welcome_transfer_illustration)
@@ -974,7 +979,7 @@ class WalletActivity:Activity() {
         hardwareCheck?.cancel();hardwareCheck=null
         if(c!=null) {
             screen(true)
-            text("UnplugPay",28f,bold=true)
+            brandWordmark()
             heading("Dokończ rejestrację","Aktywacja portfela u emitenta")
             status=text(message.ifBlank{"Rejestracja wymaga połączenia z emitentem."},18f,
                 if(message.isNotBlank())Color.rgb(180,35,24) else muted)
@@ -998,7 +1003,7 @@ class WalletActivity:Activity() {
         }
         if(step==Step.WELCOME) {renderWelcome(message);return}
         screen(true)
-        text("UnplugPay",28f,bold=true)
+        brandWordmark()
         if(step!=Step.WELCOME) {
             val index=step.ordinal
             text("Krok "+index+" z 4",16f,muted,bold=true)
@@ -1226,7 +1231,11 @@ class WalletActivity:Activity() {
             minHeight=0;minimumHeight=0;minWidth=0;minimumWidth=0;setPadding(0,0,0,0)
             contentDescription="Anuluj i wróć";setOnClickListener{dialog.cancel()}
         }
-        head.addView(close,LinearLayout.LayoutParams(dp(48),dp(48)));space(12,head)
+        val headerRow=row(head)
+        headerRow.addView(close,LinearLayout.LayoutParams(dp(48),dp(48)))
+        headerRow.addView(View(this),LinearLayout.LayoutParams(0,1,1f))
+        headerRow.addView(brandImage(false,true),LinearLayout.LayoutParams(dp(48),dp(48)))
+        space(12,head)
         head.addView(homeText(title,30f,surface,true));space(6,head)
         head.addView(homeText(subtitle,16f,pale))
         frame.addView(head,LinearLayout.LayoutParams(-1,-2))
