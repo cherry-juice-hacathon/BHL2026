@@ -908,9 +908,12 @@ class WalletActivity:Activity() {
     private suspend fun receivedResult(result:PaymentOutcome,wallet:WalletRuntime):PaymentScreenResult {
         // Use the amount of the actual accepted coin, not the requested amount:
         // a peer may have resumed an earlier transfer instead.
-        val amount=if(result is PaymentOutcome.Received)withContext(Dispatchers.IO){
-            wallet.wallet.listCoins().firstOrNull{it.coin.coinId==result.coinId}?.coin?.output?.amount
-        } else null
+        val amount=if(result is PaymentOutcome.Received)try {
+            withContext(Dispatchers.IO){
+                wallet.wallet.listCoins().firstOrNull{it.coin.coinId==result.coinId}?.coin?.output?.amount
+            }
+        } catch(e:CancellationException){throw e}
+        catch(_:Exception){null} else null
         return PaymentScreenResult.from(result,amount)
     }
 
@@ -1268,7 +1271,7 @@ class WalletActivity:Activity() {
             val session=try {
                 if(receiver)adapter.advertise() else adapter.discover()
             } catch(e:TimeoutCancellationException){
-                ensureActive()
+                currentCoroutineContext().ensureActive()
                 return if(cancelled)PaymentScreenResult.cancelled() else PaymentScreenResult.searchError("Nie znaleziono drugiego telefonu.")
             } catch(e:CancellationException){throw e}
             catch(e:Exception){
