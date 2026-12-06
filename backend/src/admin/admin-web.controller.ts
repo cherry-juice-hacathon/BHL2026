@@ -1,4 +1,4 @@
-import {Body,Controller,Get,Post,Param,Query,Headers,Res,Header,HttpCode,BadRequestException,ForbiddenException,StreamableFile,NotFoundException} from '@nestjs/common';
+import {applyDecorators,Body,Controller,Get,Post,Param,Query,Headers,Res,Header,HttpCode,BadRequestException,ForbiddenException,StreamableFile,NotFoundException} from '@nestjs/common';
 import type {Response} from 'express';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -7,31 +7,30 @@ import {AdminController} from './admin.controller';
 import {AdminSessions,ADMIN_COOKIE} from './admin-session';
 import {at,uint,check} from '../protocol/cbor';
 
+const secureHeaders=()=>applyDecorators(
+ Header('Cache-Control','no-store'),Header('X-Content-Type-Options','nosniff'),
+ Header('X-Frame-Options','DENY'),Header('Referrer-Policy','no-referrer'),
+ Header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"));
 @Controller('admin')
-@Header('Cache-Control','no-store')
-@Header('X-Content-Type-Options','nosniff')
-@Header('X-Frame-Options','DENY')
-@Header('Referrer-Policy','no-referrer')
-@Header('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 export class AdminWebController {
  private readonly sessions:AdminSessions;
  private readonly admin:AdminController;
  constructor(private readonly issuer:Issuer){this.sessions=new AdminSessions(issuer.cfg.adminPassword);this.admin=new AdminController(issuer);}
  private get bearer(){return 'Bearer '+this.issuer.cfg.adminToken;}
  private asset(name:string,type:string){return new StreamableFile(readFileSync(join(process.cwd(),'admin-web',name)),{type});}
- @Get() home(){return this.asset('index.html','text/html; charset=utf-8');}
- @Get('style.css') css(){return this.asset('style.css','text/css; charset=utf-8');}
- @Get('app.js') js(){return this.asset('app.js','application/javascript; charset=utf-8');}
- @Post('api/login') @HttpCode(200) login(@Body() body:unknown,@Headers('x-unplugpay-admin') marker:string|undefined,@Res({passthrough:true}) res:Response){
+ @secureHeaders() @Get() home(){return this.asset('index.html','text/html; charset=utf-8');}
+ @secureHeaders() @Get('style.css') css(){return this.asset('style.css','text/css; charset=utf-8');}
+ @secureHeaders() @Get('app.js') js(){return this.asset('app.js','application/javascript; charset=utf-8');}
+ @secureHeaders() @Post('api/login') @HttpCode(200) login(@Body() body:unknown,@Headers('x-unplugpay-admin') marker:string|undefined,@Res({passthrough:true}) res:Response){
   if(marker!=='1')throw new ForbiddenException();
   const s=this.sessions.login((body as {password?:unknown}|null)?.password);
   res.cookie(ADMIN_COOKIE,s.token,{httpOnly:true,secure:true,sameSite:'strict',path:'/',maxAge:28800000});return {csrf:s.csrf};
  }
- @Get('api/session') session(@Headers('cookie') cookie?:string){return {csrf:this.sessions.get(cookie).csrf};}
- @Post('api/logout') @HttpCode(200) logout(@Headers('cookie') cookie:string|undefined,@Headers('x-csrf-token') csrf:string|undefined,@Res({passthrough:true}) res:Response){
+ @secureHeaders() @Get('api/session') session(@Headers('cookie') cookie?:string){return {csrf:this.sessions.get(cookie).csrf};}
+ @secureHeaders() @Post('api/logout') @HttpCode(200) logout(@Headers('cookie') cookie:string|undefined,@Headers('x-csrf-token') csrf:string|undefined,@Res({passthrough:true}) res:Response){
   const s=this.sessions.get(cookie,csrf,true);this.sessions.logout(s.token);res.clearCookie(ADMIN_COOKIE,{httpOnly:true,secure:true,sameSite:'strict',path:'/'});return {ok:true};
  }
- @Get('api/data/:view') data(@Param('view') view:string,@Headers('cookie') cookie:string|undefined,@Query('after') after=''){
+ @secureHeaders() @Get('api/data/:view') data(@Param('view') view:string,@Headers('cookie') cookie:string|undefined,@Query('after') after=''){
   this.sessions.get(cookie);if(typeof after!=='string'||after.length>128)throw new BadRequestException();const d=this.issuer.db;
   switch(view){
    case 'summary':return {...this.admin.summary(this.bearer),issuancePaused:this.issuer.issuancePaused(),budget:this.issuer.issuanceBudget().toString(),maxBudget:this.issuer.cfg.issueBudget.toString(),maxCoin:uint(at(this.issuer.cfg.policy,1)).toString(),maxWallet:uint(at(this.issuer.cfg.policy,3)).toString(),minPatch:this.issuer.cfg.attestation.minPatch,experimentalAllowed:this.issuer.cfg.attestation.allowExperimental};
@@ -46,7 +45,7 @@ export class AdminWebController {
    default:throw new NotFoundException();
   }
  }
- @Post('api/action') @HttpCode(200) action(@Headers('cookie') cookie:string|undefined,@Headers('x-csrf-token') csrf:string|undefined,@Body() body:unknown){
+ @secureHeaders() @Post('api/action') @HttpCode(200) action(@Headers('cookie') cookie:string|undefined,@Headers('x-csrf-token') csrf:string|undefined,@Body() body:unknown){
   this.sessions.get(cookie,csrf,true);const b=body as Record<string,unknown>;const d=this.issuer.db;
   try{
    check(b&&typeof b==='object'&&!Array.isArray(b));

@@ -11,7 +11,7 @@ export class Issuer{
  get network(){return this.cfg.network;}
  newKeys(m:{brand:string;model:string;profile:number;newKeys:boolean}){return !this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&!this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&(m.newKeys||!!this.db.get('SELECT 1 FROM enabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile));}
  issuancePaused(){return this.db.get("SELECT v FROM admin_settings WHERE k='issuance_paused'")?.v==='1';}
- issuanceBudget(){const v=this.db.get("SELECT v FROM admin_settings WHERE k='issuance_budget'")?.v;return v===undefined?this.cfg.issueBudget:BigInt(v);}
+ issuanceBudget(){const v=this.db.get("SELECT v FROM admin_settings WHERE k='issuance_budget'")?.v;return v===undefined||BigInt(v)>this.cfg.issueBudget?this.cfg.issueBudget:BigInt(v);}
  signed(name:string,body:Cbor){return rec(body,sign(this.cfg.key,domain(name,body)));}
  walletCert(cert:Cbor):string{
  validate('wallet',cert);check(bin(at(cert,1)).equals(this.network));const spki=bin(at(cert,2),1,512);
