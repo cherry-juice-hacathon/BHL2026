@@ -98,3 +98,5 @@ Every implementation PR must update **Implemented** and **To implement** separat
 - PR #38 CI follow-up: use explicit CborCodec/CBOR byte string and identifier formatting rather than relying on wallet-only helpers. Android CI rerun pending.
 
 - PayU Sandbox top-ups: signed create/status requests, hosted checkout, raw notification signature plus authenticated provider status verification, atomic single-use paid ISSUE, durable Android pending order and mint retry, admin order list; additive SQLite schema. Test-only, CI and physical Sandbox checkout verification pending.
+
+- Button icon alignment (PR #39): native measured icon/label content, fixed spacing, centered inline/stacked/icon-only variants, start-aligned action tiles; geometry and device rendering tests added. Fixed CharSequence fallback compilation error and merged PayU changes; CI rerun and device verification pending.

@@ -73,3 +73,7 @@ The hardware onboarding screen now requests a disposable challenge and sends pub
 ### Payment discovery and results
 
 Remove raised navigation shadow; keep flat outlined navigation. Dedicated nearby search uses three pulsing rings (decorative, not proximity measurement), real receiver/payer search status, cancellation before peer authentication and no fabricated device. Respect disabled system animations and stop animation on detach/window hide/peer discovery. Result screens map verified PaymentEngine outcomes to success, pending, cancellation or error; never infer delivery from a connection. Amounts come from the confirmed payer amount or accepted coin; uncertain transfers retain existing recovery controls and warn against resending. No auto-sync replaces the visible result.
+
+### Measured icon/label button alignment
+
+IconLabelButton keeps native button behavior while measuring text (including spans and wrapped lines) and icon as a single content block. Inline and stacked groups are centered; action tiles align at start and center icon against the full title/subtitle block. Icon-only back buttons center in both axes; navigation icons use a consistent 22dp size. No layout-listener padding corrections. Tests cover alignment geometry; physical rendering still requires device verification.
