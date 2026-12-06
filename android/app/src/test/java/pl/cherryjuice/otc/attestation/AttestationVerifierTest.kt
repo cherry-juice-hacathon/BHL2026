@@ -63,8 +63,8 @@ class AttestationVerifierTest {
 
     private fun verifier(newKeys: Boolean = true, revoked: Boolean = false, qualified: Boolean = true,
                          serials: Set<BigInteger> = emptySet(), roots: Set<X509Certificate> = setOf(root)) =
-        AttestationVerifier(AttestationPolicy(roots, listOf(ModelRule(model,newKeys,qualified)),
-            revokedSerials = serials, revokedModels = if (revoked) setOf(model) else emptySet(),
+        AttestationVerifier(AttestationPolicy(roots, listOf(ModelRule(model,newKeys,qualified,UsageLimitEvidence.ATTESTED), ModelRule(model,newKeys,qualified,UsageLimitEvidence.SOFTWARE_ENFORCED)),
+            revokedSerials = serials, revokedVariants = if (revoked) setOf(model to UsageLimitEvidence.ATTESTED, model to UsageLimitEvidence.SOFTWARE_ENFORCED) else emptySet(),
             minOsPatch = 202601))
 
     private fun reject(block: () -> Unit) {
