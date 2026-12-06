@@ -1,4 +1,4 @@
-import {generateKeyPairSync,KeyObject} from 'node:crypto';
+import {generateKeyPairSync,KeyObject,createHash} from 'node:crypto';
 import {mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -8,6 +8,7 @@ import {domain,id,names,nonce,sha,sign,walletId,verify} from '../protocol/crypto
 import {Config} from '../issuer/config';
 import {LedgerDb} from '../issuer/db';
 import {Issuer,ExpiredMintChallenge} from '../issuer/issuer';
+import {PayuTopups,validNotification} from '../issuer/payu';
 import {Settlement} from './settlement';
 import {Test} from '@nestjs/testing';
 import {raw,json} from 'express';
@@ -413,4 +414,86 @@ test('historical coin reference blocks deletion independently of registration',(
  expect(f.issuer.variantDeleteBlock(m)).toBe('COINS');
  expect(db.get('SELECT COUNT(*) AS n FROM variant_registrations WHERE brand=?',m.brand).n).toBe(0);
  expect(f.issuer.variantDeleteBlock({...m,usageLimit:'software'})).toBe('NOT_FOUND');
+},30000);
+
+test('PayU Sandbox checkout, verified completion and one-time mint are bound to exact wallet and amount',async()=>{
+ const f=fixture(),cfg=f.issuer.cfg;
+ cfg.payu={posId:'1234',clientId:'1234',clientSecret:'sandbox-test-secret',secondKey:'sandbox-test-second-key',publicBaseUrl:'https://example.test'};
+ const topup=nonce(),external=topup.toString('hex'),orderId='PAYU_TEST_01',amount=1234n;
+ let state='PENDING',returnedAmount='1234',currency='PLN',pos='1234',returnedExternal=external,createCount=0,retrieveCount=0;
+ const provider=async(input:RequestInfo|URL,init?:RequestInit)=>{
+  const url=String(input);expect(url.startsWith('https://secure.snd.payu.com/')).toBe(true);expect(init?.redirect).toBe('manual');
+  if(url.endsWith('/oauth/authorize')){
+   expect(String(init?.body)).toContain('grant_type=client_credentials');
+   return Response.json({access_token:'sandbox-token',expires_in:3600});
+  }
+  expect((init?.headers as Record<string,string>).Authorization).toBe('Bearer sandbox-token');
+  if(init?.method==='POST'){
+   createCount++;const body=JSON.parse(String(init.body));expect(body).toMatchObject({merchantPosId:'1234',extOrderId:external,currencyCode:'PLN',totalAmount:'1234',notifyUrl:'https://example.test/v1/topup/payu/notify'});
+   return Response.json({status:{statusCode:'SUCCESS'},extOrderId:external,orderId,redirectUri:'https://secure.snd.payu.com/pay/?orderId='+orderId},{status:302});
+  }
+  retrieveCount++;
+  return Response.json({orders:[{orderId,extOrderId:returnedExternal,merchantPosId:pos,currencyCode:currency,totalAmount:returnedAmount,status:state}]});
+ };
+ const service=new PayuTopups(f.issuer,provider as typeof fetch);
+ const signed=(body:Cbor,name:string,key=f.wallet.privateKey,cert=f.cert)=>rec(body,sign(key,domain(name,body)),cert);
+ const create=rec(f.network,f.wid,topup,amount),status=rec(f.network,f.wid,topup);
+ const creation=signed(create,'OTC/PAYU-CREATE/v1'),lookup=signed(status,'OTC/PAYU-STATUS/v1');
+ const request=nonce(),body=rec(f.network,f.wid,request,amount,topup);
+ const challenge=signed(body,'OTC/MINT-CHALLENGE/v1');
+ const unpaid=rec(f.network,f.wid,nonce(),amount);
+ expect(()=>f.issuer.mintChallenge(signed(unpaid,'OTC/MINT-CHALLENGE/v1'))).toThrow('PayU top-up required');
+ await expect(service.create(signed(create,'OTC/PAYU-CREATE/v1',kp().privateKey),'127.0.0.1')).rejects.toThrow();
+ expect(db.get('SELECT COUNT(*) AS n FROM payu_topups').n).toBe(0);
+ const started=await service.create(creation,'127.0.0.1');
+ expect(at(started,2)).toBe('PENDING');expect(at(started,3)).toBe('https://secure.snd.payu.com/pay/?orderId='+orderId);
+ expect(at(await service.create(creation,'127.0.0.1'),2)).toBe('PENDING');expect(createCount).toBe(1);
+ expect(()=>f.issuer.mintChallenge(challenge)).toThrow('Confirmed PayU top-up required');
+ const raw=Buffer.from(JSON.stringify({order:{extOrderId:external,orderId,status:'COMPLETED'}}));
+ const signature='sender=checkout;signature='+createHash('md5').update(raw).update(cfg.payu.secondKey).digest('hex')+';algorithm=MD5;content=DOCUMENT';
+ expect(validNotification(raw,signature,cfg.payu.secondKey)).toBe(true);
+ expect(validNotification(Buffer.concat([raw,Buffer.from(' ')]),signature,cfg.payu.secondKey)).toBe(false);
+ await expect(service.notify(raw,'signature=00000000000000000000000000000000;algorithm=MD5;content=DOCUMENT')).rejects.toThrow();
+ // A correctly signed callback alone cannot fund mint: provider still says pending.
+ await service.notify(raw,signature);
+ expect(db.get('SELECT state FROM payu_topups WHERE id=?',external).state).toBe('PENDING');
+ state='COMPLETED';returnedAmount='1235';
+ await expect(service.status(lookup)).rejects.toThrow();returnedAmount='1234';currency='EUR';
+ await expect(service.status(lookup)).rejects.toThrow();currency='PLN';pos='9999';
+ await expect(service.status(lookup)).rejects.toThrow();pos='1234';returnedExternal='f'.repeat(64);
+ await expect(service.status(lookup)).rejects.toThrow();returnedExternal=external;
+ expect(db.get('SELECT state FROM payu_topups WHERE id=?',external).state).toBe('PENDING');
+ await service.notify(raw,signature);
+ expect(at(await service.status(lookup),2)).toBe('COMPLETED');expect(retrieveCount).toBeGreaterThan(0);
+ const wrongAmount=rec(f.network,f.wid,nonce(),amount+1n,topup);
+ expect(()=>f.issuer.mintChallenge(signed(wrongAmount,'OTC/MINT-CHALLENGE/v1'))).toThrow('Confirmed PayU top-up required');
+ // An expired unissued mint can be recovered with a new request using the same top-up.
+ f.issuer.mintChallenge(challenge);
+ db.run('UPDATE mint_requests SET expires=0 WHERE wallet=? AND request=?',f.wid.toString('hex'),request.toString('hex'));
+ const rid=nonce(),newBody=rec(f.network,f.wid,rid,amount,topup);
+ const mc=bin(at(f.issuer.mintChallenge(signed(newBody,'OTC/MINT-CHALLENGE/v1')),1));
+ const otherRid=nonce(),otherBody=rec(f.network,f.wid,otherRid,amount,topup);
+ f.issuer.mintChallenge(signed(otherBody,'OTC/MINT-CHALLENGE/v1'));
+ const evidence=at(at(f.registrationRequest(f.wallet,'paid mint',mc),0),4);
+ const pub=bin(at(evidence,0),1,512),chain=arr(at(evidence,1)).map(x=>bin(x,1,32768)),hashes=chain.map(sha);
+ const proof=rec(pub,hashes,mc),pid=id(names.proof,proof),bb=rec(1n,f.network,pub,pid,f.wid,mc);
+ const tab=(v:[Buffer,Cbor][] = [])=>table(new Map(v.map(([k,x])=>[k.toString('hex'),x])));
+ const fragment=rec(tab(),tab(),tab(),tab([[pid,proof]]),tab(chain.map((x,i)=>[hashes[i],x])),tab([[pid,rec(bb,sign(f.wallet.privateKey,domain('OTC/BIND/v1',bb)))]]),tab([[f.wid,f.cert]]),tab());
+ const mintBody=rec(f.network,f.wid,rid,amount,mc,rec(amount,pub,pid,f.wid),encode(fragment),f.cert);
+ const mint=rec(mintBody,sign(f.wallet.privateKey,domain('OTC/MINT-REQUEST/v1',mintBody)));
+ const minted=f.issuer.mint(mint);
+ expect(bin(at(minted,0))).toHaveLength(32);expect(eq(f.issuer.mint(mint),minted)).toBe(true);
+ expect(at(await service.status(lookup),2)).toBe('CONSUMED');
+ await service.notify(raw,signature);expect(db.get('SELECT state FROM payu_topups WHERE id=?',external).state).toBe('CONSUMED');
+ expect(()=>f.issuer.mintChallenge(signed(rec(f.network,f.wid,nonce(),amount,topup),'OTC/MINT-CHALLENGE/v1'))).toThrow('Confirmed PayU top-up required');
+ expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(2);
+ expect(db.get('SELECT consumed_request FROM payu_topups WHERE id=?',external).consumed_request).toBe(rid.toString('hex'));
+},30000);
+
+test('TEST issuance fails closed if PayU is not configured',()=>{
+ const f=fixture();f.issuer.cfg.attestation.mock=false;
+ const body=rec(f.network,f.wid,nonce(),100n);
+ expect(()=>f.issuer.mintChallenge(rec(body,sign(f.wallet.privateKey,domain('OTC/MINT-CHALLENGE/v1',body)),f.cert))).toThrow('PayU top-up required');
+ // A previously committed exact request can still be returned; it cannot mint again.
+ expect(eq(f.issuer.mint(f.mintRequest),f.minted)).toBe(true);
 },30000);
