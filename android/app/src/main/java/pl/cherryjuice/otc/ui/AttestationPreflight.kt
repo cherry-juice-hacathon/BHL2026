@@ -59,7 +59,7 @@ internal class AttestationPreflight(private val context:Context, private val sec
     }
     private fun feature(pm:PackageManager,label:String,feature:String):HardwareCheck {
         val present=pm.hasSystemFeature(feature)
-        return HardwareCheck(label,CheckState.INFO,if(present)"Zadeklarowana" else "Brak deklaracji (nie przesądza o atestacji)")
+        return HardwareCheck(label,if(present)CheckState.PASS else CheckState.INFO,if(present)"Zadeklarowana przez system; nie jest dowodem sprzętowego limitu" else "Brak deklaracji (nie przesądza o atestacji)")
     }
 
     suspend fun inspectProfile(profile:HardwareProfile):ProfileReport=withContext(Dispatchers.IO) {
@@ -171,7 +171,7 @@ internal class AttestationPreflight(private val context:Context, private val sec
                     tag in sw -> "Tag "+tag+" w liście programowej; wymagany sprzętowo"
                     value==null -> "Brak tagu "+tag+" w liście sprzętowej"
                     ok -> expected
-                    else -> "Tag "+tag+" ma nieprawidłową wartość; wymagane: "+expected
+                    else -> "Tag "+tag+" ma nieprawidłową wartość"+(if(value is ASN1Integer) " ("+value.value+")" else "")+"; wymagane: "+expected
                 }
                 row(label,ok,detail)
             }
