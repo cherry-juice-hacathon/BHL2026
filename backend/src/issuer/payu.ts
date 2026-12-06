@@ -7,12 +7,14 @@ import {Issuer,now} from './issuer';
 
 // There is intentionally no production host switch. These are test OTC, not real bank balances.
 const BASE='https://secure.snd.payu.com';
+// The API origin and the hosted checkout origin are distinct in Sandbox.
+const CHECKOUT_ORIGINS=new Set([BASE,'https://merch-prod.snd.payu.com']);
 type Json=Record<string,unknown>;
 function object(v:unknown):Json {check(v!==null&&typeof v==='object'&&!Array.isArray(v));return v as Json;}
 function orderId(v:unknown):string {check(typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v));return v;}
-function redirect(v:unknown):string {
+export function sandboxCheckoutUrl(v:unknown):string {
  check(typeof v==='string'&&v.length<=2048);const u=new URL(v);
- check(u.origin===BASE&&!u.username&&!u.password);return u.href;
+ check(CHECKOUT_ORIGINS.has(u.origin)&&!u.username&&!u.password,'Invalid PayU Sandbox checkout origin');return u.href;
 }
 async function responseJson(r:Response):Promise<Json>{
  const reader=r.body?.getReader();check(reader);let total=0;const chunks:Uint8Array[]=[];
@@ -51,9 +53,13 @@ export class PayuGateway{
    products:[{name:'UnplugPay – środki testowe',unitPrice:amount,quantity:'1',virtual:true}]
   });
   // PayU hosted checkout deliberately responds with 302 + JSON. Never follow it server-side.
-  if(r.status!==302&&r.status!==201){await r.body?.cancel();throw new PayuUnavailable('PayU order creation unavailable');}
+  if(r.status!==302&&r.status!==201){
+   let code='UNKNOWN';try{const status=object((await responseJson(r)).status);if(typeof status.statusCode==='string'&&/^[A-Z_]{1,80}$/.test(status.statusCode))code=status.statusCode;}catch{/* Do not log raw provider response. */}
+   const correlation=r.headers.get('correlation-id');console.warn('PayU Sandbox order creation failed',r.status,code,correlation&&/^[a-f0-9-]{36}$/i.test(correlation)?correlation:'');
+   throw new PayuUnavailable('PayU order creation unavailable');
+  }
   const j=await responseJson(r);check(object(j.status).statusCode==='SUCCESS'&&j.extOrderId===id);
-  return {order:orderId(j.orderId),url:redirect(j.redirectUri)};
+  return {order:orderId(j.orderId),url:sandboxCheckoutUrl(j.redirectUri)};
  }
  async retrieve(order:string):Promise<Json>{
   const r=await this.authorized('/api/v2_1/orders/'+encodeURIComponent(orderId(order)),'GET');
@@ -124,7 +130,7 @@ export class PayuTopups{
    const row=this.row(id);check(row&&row.pos_id===cfg.posId);
    check(order.orderId===provider&&order.extOrderId===row.id&&String(order.merchantPosId)===row.pos_id&&order.currencyCode==='PLN'&&String(order.totalAmount)===row.amount);
    check(!row.provider_order||row.provider_order===provider);
-   const state=order.status;check(typeof state==='string'&&['PENDING','WAITING_FOR_CONFIRMATION','COMPLETED','CANCELED'].includes(state));
+   const state=order.status==='NEW'?'PENDING':order.status;check(typeof state==='string'&&['PENDING','WAITING_FOR_CONFIRMATION','COMPLETED','CANCELED'].includes(state));
    if(state==='COMPLETED'&&order.capturedAmount!==undefined)check(String(order.capturedAmount)===row.amount);
    if(['COMPLETED','CANCELED','CONSUMED'].includes(row.state))return row;
    // Out-of-order notifications cannot regress a waiting-for-confirmation order to pending.
