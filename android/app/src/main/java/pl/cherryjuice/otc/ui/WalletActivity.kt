@@ -53,17 +53,25 @@ class WalletActivity:Activity() {
     private lateinit var status:TextView
     private val buttons=mutableListOf<Button>()
     // Visual tokens from ui-design/00-design-system and 01-portfel.
-    private val navy=Color.rgb(20,35,75)
-    private val blue=Color.rgb(53,78,219)
-    private val ink=Color.rgb(18,27,50)
-    private val lightBg=Color.rgb(241,244,250)
-    private val pale=Color.rgb(211,223,255)
-    private val green=Color.rgb(8,125,97)
-    private val amber=Color.rgb(163,91,16)
-    private val darkCard=Color.rgb(34,49,89)
+    private val forest=Color.rgb(6,53,43)
+    private val primary=Color.rgb(8,124,52)
+    private val ink=Color.rgb(17,23,26)
+    private val lightBg=Color.rgb(237,243,239)
+    private val pale=Color.rgb(217,243,224)
+    private val green=Color.rgb(8,117,45)
+    private val amber=Color.rgb(133,74,0)
+    private val darkCard=Color.rgb(23,99,65)
+    private val surface=Color.rgb(253,254,253)
+    private val mint=Color.rgb(232,244,236)
+    private val mutedInk=Color.rgb(67,85,77)
+    private fun brandGradient()=GradientDrawable(GradientDrawable.Orientation.BL_TR,
+        intArrayOf(Color.rgb(4,40,34),Color.rgb(6,58,45),Color.rgb(11,130,70))).apply {
+        // Match Penpot’s 0 / .62 / 1 stop positions on API 31+.
+        setColors(intArrayOf(Color.rgb(4,40,34),Color.rgb(6,58,45),Color.rgb(11,130,70)),floatArrayOf(0f,.62f,1f))
+    }
     private var light=false
     private val uiTextColor get()=if(light)ink else Color.WHITE
-    private val muted get()=if(light)Color.rgb(71,85,105) else pale
+    private val muted get()=if(light)Color.rgb(67,85,77) else pale
     private enum class Step { WELCOME, HARDWARE, PROFILE, SECURITY, ISSUER }
     private enum class Page { HOME, PAYMENTS, HISTORY, FUNDS, SETTLEMENT, SETTINGS }
     private var page=Page.HOME
@@ -130,8 +138,7 @@ class WalletActivity:Activity() {
         }
         shell=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
-            background=if(light)rounded(lightBg,0) else GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                intArrayOf(Color.rgb(17,27,64),navy,Color.rgb(38,59,133)))
+            background=if(light)rounded(lightBg,0) else brandGradient()
         }
         val scroll=ScrollView(this).apply {isFillViewport=true;addView(root)}
         shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
@@ -158,8 +165,8 @@ class WalletActivity:Activity() {
     }
     private fun panel(target:LinearLayout=root):LinearLayout=LinearLayout(this).apply {
         orientation=LinearLayout.VERTICAL
-        background=rounded(if(light)Color.WHITE else darkCard,28,
-            if(light)Color.rgb(220,227,240) else Color.rgb(64,82,130))
+        background=rounded(if(light)surface else darkCard,28,
+            if(light)Color.rgb(218,232,222) else Color.rgb(71,132,99))
         setPadding(dp(16),dp(12),dp(16),dp(12))
         target.addView(this,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(12);bottomMargin=dp(4)})
     }
@@ -172,7 +179,7 @@ class WalletActivity:Activity() {
         return EditText(this).apply {
             hint=label;inputType=kind;setTextColor(uiTextColor);setHintTextColor(muted);setSingleLine(true)
             textSize=18f;background=rounded(if(light)Color.WHITE else darkCard,20,
-                if(light)Color.rgb(203,213,225) else Color.rgb(92,112,164))
+                if(light)Color.rgb(197,218,204) else Color.rgb(93,151,115))
             setPadding(dp(16),dp(12),dp(16),dp(12));minimumHeight=dp(56)
             setText(value)
             addTextChangedListener(object:TextWatcher {
@@ -189,20 +196,37 @@ class WalletActivity:Activity() {
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         backgroundTintList=null;stateListAnimator=null
         val whiteAction=secondary&&(light||weight>0f&&label=="Odbierz")
-        val enabledBg=if(whiteAction)Color.WHITE else if(secondary)darkCard else blue
+        val enabledBg=if(whiteAction)surface else if(secondary)darkCard else primary
         val enabledFg=if(whiteAction)ink else Color.WHITE
         background=StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled),rounded(if(light)Color.rgb(226,232,240) else Color.rgb(44,57,91),22))
-            addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(38,59,160),22))
-            addState(intArrayOf(),rounded(enabledBg,22,if(secondary&&!whiteAction)Color.rgb(96,116,170) else null))
+            addState(intArrayOf(-android.R.attr.state_enabled),rounded(if(light)Color.rgb(223,233,225) else Color.rgb(40,91,67),28))
+            addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(6,90,38),28))
+            addState(intArrayOf(),rounded(enabledBg,28,if(secondary&&!whiteAction)Color.rgb(103,158,121) else null))
         }
         setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
-            intArrayOf(if(light)Color.rgb(71,85,105) else pale,Color.WHITE,enabledFg)))
+            intArrayOf(if(light)Color.rgb(67,85,77) else pale,Color.WHITE,enabledFg)))
         setPadding(dp(12),dp(10),dp(12),dp(10));setOnClickListener{action()}
+        actionIcon(label)?.let { res ->
+            val drawable=getDrawable(res)?.mutate()
+            drawable?.setBounds(0,0,dp(24),dp(24))
+            drawable?.setTintList(textColors)
+            if(weight>0f && label in setOf("Zapłać","Odbierz")) {
+                setCompoundDrawables(null,drawable,null,null);minimumHeight=dp(90);minHeight=dp(90)
+            } else setCompoundDrawables(drawable,null,null,null)
+            compoundDrawablePadding=dp(6)
+        }
         target.addView(this,LinearLayout.LayoutParams(if(weight>0f)0 else -1,-2,weight).apply {
             topMargin=dp(8);bottomMargin=dp(4);if(weight>0f){leftMargin=dp(3);rightMargin=dp(3)}
         })
         buttons.add(this)
+    }
+    private fun actionIcon(label:String):Int?=when(label) {
+        "Zapłać" -> pl.cherryjuice.otc.R.drawable.ic_send
+        "Odbierz" -> pl.cherryjuice.otc.R.drawable.ic_receive
+        "Zarządzaj środkami" -> pl.cherryjuice.otc.R.drawable.ic_transfer
+        "Bezpieczeństwo" -> pl.cherryjuice.otc.R.drawable.ic_shield
+        "Rozlicz", "Odśwież saldo", "Odśwież historię" -> pl.cherryjuice.otc.R.drawable.ic_refresh
+        else -> null
     }
     private fun heading(title:String,subtitle:String) {
         text(title,30f,bold=true);text(subtitle,18f,muted)
@@ -215,16 +239,36 @@ class WalletActivity:Activity() {
     private fun navigation() {
         val nav=LinearLayout(this).apply {
             orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER
-            setPadding(dp(4),0,dp(4),dp(4))
-            background=rounded(darkCard,32,Color.rgb(64,82,130))
+            setPadding(dp(5),dp(5),dp(5),dp(5))
+            background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(surface,lightBg)).apply {
+                cornerRadius=dp(38).toFloat();setStroke(dp(1),Color.rgb(218,232,222))
+            }
+            elevation=dp(6).toFloat()
         }
         shell.addView(nav,LinearLayout.LayoutParams(-1,-2).apply {
             leftMargin=dp(16);rightMargin=dp(16);bottomMargin=dp(8)
         })
-        listOf(Page.HOME to "Portfel",Page.HISTORY to "Historia",Page.PAYMENTS to "Płatności").forEach { (dest,label) ->
-            button(label,page!=dest,nav,1f){navigate(dest)}.apply {
-                textSize=16f;contentDescription=label+if(page==dest)", wybrano" else ""
+        listOf(Triple(Page.HOME,"Portfel",pl.cherryjuice.otc.R.drawable.ic_home),
+            Triple(Page.HISTORY,"Historia",pl.cherryjuice.otc.R.drawable.ic_history),
+            Triple(Page.PAYMENTS,"Płatności",pl.cherryjuice.otc.R.drawable.ic_transfer)).forEach { (dest,label,icon) ->
+            val selected=page==dest
+            val tab=Button(this).apply {
+                text=label;isAllCaps=false;textSize=12f;gravity=Gravity.CENTER
+                typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
+                minimumHeight=dp(64);minHeight=dp(64);minimumWidth=0;minWidth=0
+                setPadding(dp(2),dp(5),dp(2),dp(5))
+                backgroundTintList=null;stateListAnimator=null
+                background=rounded(if(selected)primary else Color.TRANSPARENT,33)
+                val fg=if(selected)surface else ink
+                setTextColor(fg)
+                val glyph=getDrawable(icon)?.mutate()
+                glyph?.setBounds(0,0,dp(24),dp(24));glyph?.setTint(fg)
+                setCompoundDrawables(null,glyph,null,null);compoundDrawablePadding=dp(2)
+                isSelected=selected;contentDescription=label+if(selected)", wybrano" else ""
+                setOnClickListener{navigate(dest)}
             }
+            nav.addView(tab,LinearLayout.LayoutParams(0,-2,1f))
+            buttons.add(tab)
         }
     }
     private fun safeError(e:Throwable):String=e.message?.take(160)?.replace(Regex("[\\r\\n]")," ")?:e.javaClass.simpleName
@@ -249,7 +293,7 @@ class WalletActivity:Activity() {
                 wallet.identity.walletId.hex().take(12),pendingAmount,
                 if(page==Page.SETTLEMENT)wallet.wallet.settlementProofs().size else null,
                 wallet.wallet.incomingRecoveries(),
-                if(page==Page.HISTORY)wallet.wallet.paymentHistory() else emptyList(),
+                if(page==Page.HISTORY||page==Page.HOME)wallet.wallet.paymentHistory() else emptyList(),
                 ProofPolicy.from(trust.snapshot.currentSignedPolicy[0].dict()))
         }
         if(justRegistered) {
@@ -304,11 +348,23 @@ class WalletActivity:Activity() {
         when(page) {
             Page.HOME -> {
                 heading("Witaj, "+(c?.pseudonym?:""),if(online())"Internet dostępny" else "OFFLINE · płatności bez Internetu")
-                val card=panel()
-                text("Dostępne środki",18f,pale,card)
+                val card=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(0,dp(12),0,dp(12));root.addView(this) }
+                text("Dostępne środki",14f,pale,card)
                 text(format(snapshot.balance),46f,target=card,bold=true)
                 text("OTC",16f,pale,card)
                 paymentButtons()
+                button("Zarządzaj środkami",true){navigate(Page.FUNDS)}
+                val recent=panel().apply {background=rounded(surface,36)}
+                text("Ostatnia aktywność",21f,ink,recent,true)
+                if(snapshot.history.isEmpty())text("Brak zapisanych operacji",16f,mutedInk,recent)
+                snapshot.history.take(3).forEach { rec ->
+                    val entry=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;background=rounded(mint,24);setPadding(dp(12),dp(8),dp(12),dp(8))}
+                    recent.addView(entry,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(8)})
+                    text(historyKind(rec.kind),18f,ink,entry,true)
+                    text(format(rec.amount)+" OTC",22f,if(rec.incoming)green else ink,entry,true)
+                    text(historyState(rec.state),14f,mutedInk,entry)
+                }
+                button("Zobacz wszystko",target=recent){navigate(Page.HISTORY)}
                 val trust=panel()
                 text("Pakiet zaufania v"+snapshot.version,20f,
                     if(snapshot.stale)Color.rgb(255,202,127) else Color.rgb(169,240,211),trust,true)
@@ -325,7 +381,6 @@ class WalletActivity:Activity() {
                 text("Wnioski online: "+snapshot.onlineIntents.size,18f,pale,transfers)
                 if(snapshot.pending.isNotEmpty()||snapshot.signing.isNotEmpty()||snapshot.incoming.any{!it.accepted})
                     button("Sprawdź status transferu",true,transfers){navigate(Page.PAYMENTS)}
-                button("Zarządzaj środkami",true){navigate(Page.FUNDS)}
                 button("Rozlicz",true){navigate(Page.SETTLEMENT)}
                 button("Bezpieczeństwo",true){navigate(Page.SETTINGS)}
                 button("Odśwież saldo",true){navigate(Page.HOME)}
@@ -594,7 +649,7 @@ class WalletActivity:Activity() {
     }
     private fun checkBox(label:String,checked:Boolean,changed:(Boolean)->Unit):CheckBox=CheckBox(this).apply {
         text=label;textSize=18f;setTextColor(uiTextColor)
-        buttonTintList=ColorStateList.valueOf(blue);isChecked=checked
+        buttonTintList=ColorStateList.valueOf(primary);isChecked=checked
         minimumHeight=dp(48);setOnCheckedChangeListener { _,v->changed(v) }
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
     }
@@ -667,7 +722,7 @@ class WalletActivity:Activity() {
             text("Krok "+index+" z 4",16f,muted,bold=true)
             val progress=row()
             repeat(4){i->
-                progress.addView(View(this).apply{background=rounded(if(i<index)blue else Color.rgb(215,224,242),4)},
+                progress.addView(View(this).apply{background=rounded(if(i<index)primary else Color.rgb(217,230,221),4)},
                     LinearLayout.LayoutParams(0,dp(5),1f).apply{rightMargin=dp(5)})
             }
         }
@@ -690,7 +745,7 @@ class WalletActivity:Activity() {
                 space(24,card)
                 val result=text("Sprawdzanie…",30f,target=card,bold=true,center=true)
                 result.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
-                val spinner=ProgressBar(this).apply { isIndeterminate=true }
+                val spinner=ProgressBar(this).apply { isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(primary) }
                 card.addView(spinner,LinearLayout.LayoutParams(dp(42),dp(42)).apply{gravity=Gravity.CENTER_HORIZONTAL})
                 space(24,card)
                 val next=button("Kontynuuj"){goStep(Step.PROFILE)}
@@ -871,7 +926,7 @@ class WalletActivity:Activity() {
         val dialog=Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val frame=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL;setBackgroundColor(navy)
+            orientation=LinearLayout.VERTICAL;background=brandGradient()
             setPadding(dp(20),dp(12),dp(20),dp(12))
         }
         val body=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
@@ -881,7 +936,7 @@ class WalletActivity:Activity() {
         frame.addView(footer,LinearLayout.LayoutParams(-1,-2))
         dialog.setContentView(frame)
         dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(navy));setDecorFitsSystemWindows(false)
+            setBackgroundDrawable(ColorDrawable(forest));setDecorFitsSystemWindows(false)
         }
         frame.setOnApplyWindowInsetsListener { view,insets ->
             val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
