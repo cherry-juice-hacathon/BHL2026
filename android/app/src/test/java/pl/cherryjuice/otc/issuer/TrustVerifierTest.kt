@@ -59,13 +59,11 @@ class TrustVerifierTest {
         assertFalse(policy.permits(model,ProofAge.HISTORICAL,UsageLimitEvidence.SOFTWARE_ENFORCED))
         assertFalse(policy.permits(model.copy(profile=HardwareProfile.STRONGBOX),ProofAge.NEW_KEY,UsageLimitEvidence.ATTESTED))
     }
-    @Test fun legacySignedRulesRemainReadable() {
-        val m=ModelProfile("brand","model",HardwareProfile.TEE)
+    @Test fun rejectsGroupedRulesAndRevocations() {
         val legacy=record(Cbor.Text("brand"),Cbor.Text("model"),Cbor.Arr(listOf(uint(1))),uint(1))
-        val v=TrustVerifier(IssuerConfig(network,pin,202601,setOf(m)))
-        val policy=v.verify(pkg(rules=listOf(legacy))).snapshot.attestationPolicy
-        assertTrue(policy.permits(m,ProofAge.NEW_KEY,UsageLimitEvidence.ATTESTED))
-        assertTrue(policy.permits(m,ProofAge.NEW_KEY,UsageLimitEvidence.SOFTWARE_ENFORCED))
+        val legacyRevocation=record(Cbor.Text("brand"),Cbor.Text("model"),uint(1))
+        assertThrows(IllegalArgumentException::class.java) { verifier.verify(pkg(rules=listOf(legacy))) }
+        assertThrows(IllegalArgumentException::class.java) { verifier.verify(pkg(revoked=listOf(legacyRevocation))) }
     }
     @Test(expected=IllegalArgumentException::class) fun forgedIssuerRejected(){verifier.verify(pkg(key=pair()))}
     @Test(expected=IllegalArgumentException::class) fun foreignNetworkRejected(){verifier.verify(pkg(net=Bytes.of(ByteArray(32))))}
