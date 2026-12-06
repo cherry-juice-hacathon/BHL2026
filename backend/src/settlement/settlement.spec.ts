@@ -8,7 +8,7 @@ import {domain,id,names,nonce,sha,sign,walletId,verify} from '../protocol/crypto
 import {Config} from '../issuer/config';
 import {LedgerDb} from '../issuer/db';
 import {Issuer,ExpiredMintChallenge} from '../issuer/issuer';
-import {PayuTopups,validNotification} from '../issuer/payu';
+import {PayuTopups,validNotification,sandboxCheckoutUrl} from '../issuer/payu';
 import {Settlement} from './settlement';
 import {Test} from '@nestjs/testing';
 import {raw,json} from 'express';
@@ -416,11 +416,17 @@ test('historical coin reference blocks deletion independently of registration',(
  expect(f.issuer.variantDeleteBlock({...m,usageLimit:'software'})).toBe('NOT_FOUND');
 },30000);
 
+test('PayU checkout permits exactly the two HTTPS sandbox origins',()=>{
+ expect(sandboxCheckoutUrl('https://merch-prod.snd.payu.com/pay/?orderId=TEST')).toBe('https://merch-prod.snd.payu.com/pay/?orderId=TEST');
+ expect(sandboxCheckoutUrl('https://secure.snd.payu.com/pay/')).toBe('https://secure.snd.payu.com/pay/');
+ for(const url of ['https://merch-prod.payu.com/pay','http://merch-prod.snd.payu.com/pay','https://merch-prod.snd.payu.com.evil.test/pay','https://merch-prod.snd.payu.com:444/pay','https://attacker@merch-prod.snd.payu.com/pay'])expect(()=>sandboxCheckoutUrl(url)).toThrow();
+});
+
 test('PayU Sandbox checkout, verified completion and one-time mint are bound to exact wallet and amount',async()=>{
  const f=fixture(),cfg=f.issuer.cfg;
  cfg.payu={posId:'1234',clientId:'1234',clientSecret:'sandbox-test-secret',secondKey:'sandbox-test-second-key',publicBaseUrl:'https://example.test'};
  const topup=nonce(),external=topup.toString('hex'),orderId='PAYU_TEST_01',amount=1234n;
- let state='PENDING',returnedAmount='1234',currency='PLN',pos='1234',returnedExternal=external,createCount=0,retrieveCount=0;
+ let state='NEW',returnedAmount='1234',currency='PLN',pos='1234',returnedExternal=external,createCount=0,retrieveCount=0;
  const provider=async(input:RequestInfo|URL,init?:RequestInit)=>{
   const url=String(input);expect(url.startsWith('https://secure.snd.payu.com/')).toBe(true);expect(init?.redirect).toBe('manual');
   if(url.endsWith('/oauth/authorize')){
@@ -430,7 +436,7 @@ test('PayU Sandbox checkout, verified completion and one-time mint are bound to 
   expect((init?.headers as Record<string,string>).Authorization).toBe('Bearer sandbox-token');
   if(init?.method==='POST'){
    createCount++;const body=JSON.parse(String(init.body));expect(body).toMatchObject({merchantPosId:'1234',extOrderId:external,currencyCode:'PLN',totalAmount:'1234',notifyUrl:'https://example.test/v1/topup/payu/notify'});
-   return Response.json({status:{statusCode:'SUCCESS'},extOrderId:external,orderId,redirectUri:'https://secure.snd.payu.com/pay/?orderId='+orderId},{status:302});
+   return Response.json({status:{statusCode:'SUCCESS'},extOrderId:external,orderId,redirectUri:'https://merch-prod.snd.payu.com/pay/?orderId='+orderId},{status:302});
   }
   retrieveCount++;
   return Response.json({orders:[{orderId,extOrderId:returnedExternal,merchantPosId:pos,currencyCode:currency,totalAmount:returnedAmount,status:state}]});
@@ -449,7 +455,7 @@ test('PayU Sandbox checkout, verified completion and one-time mint are bound to 
  expect(at(await service.create(signed(overLimit,'OTC/PAYU-CREATE/v1'),'127.0.0.1'),2)).toBe('REJECTED');
  expect(db.get('SELECT COUNT(*) AS n FROM payu_topups').n).toBe(0);
  const started=await service.create(creation,'127.0.0.1');
- expect(at(started,2)).toBe('PENDING');expect(at(started,3)).toBe('https://secure.snd.payu.com/pay/?orderId='+orderId);
+ expect(at(started,2)).toBe('PENDING');expect(at(started,3)).toBe('https://merch-prod.snd.payu.com/pay/?orderId='+orderId);
  expect(at(await service.create(creation,'127.0.0.1'),2)).toBe('PENDING');expect(createCount).toBe(1);
  expect(()=>f.issuer.mintChallenge(challenge)).toThrow('Confirmed PayU top-up required');
  const raw=Buffer.from(JSON.stringify({order:{extOrderId:external,orderId,status:'COMPLETED'}}));
