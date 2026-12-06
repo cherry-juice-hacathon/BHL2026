@@ -61,12 +61,12 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
         require(ASN1Boolean.getInstance(boot.getObjectAt(1)).isTrue) { "Verified boot required" }
         require(ASN1Enumerated.getInstance(boot.getObjectAt(2)).intValueExact() == 0) { "Verified boot required" }
         val model = ModelProfile(utf8(hardware, 710), utf8(hardware, 717), profile)
-        policy.rejectionReason(model, age)?.let { throw AttestationPolicyException(it) }
+        policy.rejectionReason(model, age, usage)?.let { throw AttestationPolicyException(it) }
         val patch = integer(hardware, 706)
         require(patch >= policy.minOsPatch) { "OS patch below minimum" }
         if (policy.minVendorPatch > 0) require(integer(hardware, 718) >= policy.minVendorPatch) { "Vendor patch below minimum" }
         if (policy.minBootPatch > 0) require(integer(hardware, 719) >= policy.minBootPatch) { "Boot patch below minimum" }
-        return VerifiedAttestation(model, patch, policy.isExperimental(model) || usage == UsageLimitEvidence.SOFTWARE_ENFORCED, usage)
+        return VerifiedAttestation(model, patch, policy.isExperimental(model,usage) || usage == UsageLimitEvidence.SOFTWARE_ENFORCED, usage)
     }
 
     private fun validatePath(chain: List<X509Certificate>, root: X509Certificate,
