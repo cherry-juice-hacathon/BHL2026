@@ -23,8 +23,26 @@ export class Issuer{
  registered(cert:Cbor,active=true){const w=this.walletCert(cert),row=this.db.get('SELECT * FROM wallets WHERE id=?',w);check(row&&bytes(row.cert).equals(encode(cert))&&(!active||!row.revoked),'Wallet not active');return w;}
  trust(){return bytes(this.db.get('SELECT package FROM trust ORDER BY version DESC LIMIT 1').package);}
  policy(){const p=this.cfg.policy,h=id(names.policy,p),k=h.toString('hex');const old=this.db.get('SELECT body FROM policies WHERE id=?',k);if(old)return decode(bytes(old.body));const signed=rec(p,sign(this.cfg.key,domain('OTC/POLICY-SIGN/v1',h)));this.db.run('INSERT INTO policies VALUES(?,?)',k,encode(signed));return signed;}
- publishTrust(){
- const version=(this.db.get('SELECT MAX(version) AS v FROM trust').v??0)+1;
+ /** Demo only: keep trust version monotonic so old clients cannot roll back their trust cache. */
+ resetDemo(){
+  check(this.cfg.allowDemoReset===true,'Demo reset disabled');
+  const tables=['wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','managed_models','admin_notes','wallet_limits','enabled_models','admin_settings','disabled_models','revoked_models','revoked_serials','outbox','chunks','reports','issuance'] as const;
+  this.db.sql.exec('PRAGMA secure_delete=ON');
+  const version=this.db.tx(()=>{
+   const actual=this.db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'meta'").map(x=>x.name).sort();
+   check(JSON.stringify(actual)===JSON.stringify([...tables].sort()),'Reset table manifest mismatch');
+   const previous=this.db.get('SELECT MAX(version) AS v FROM trust').v??0;
+   for(const table of tables)this.db.run('DELETE FROM '+table);
+   this.db.run("DELETE FROM sqlite_sequence WHERE name='outbox'");
+   this.publishTrust(previous+1);
+   return previous+1;
+  });
+  // The committed reset remains successful even if a checkpoint cannot truncate the WAL.
+  let walTruncated=false;try{walTruncated=Number(this.db.get('PRAGMA wal_checkpoint(TRUNCATE)').busy)===0;}catch{/* storage cleanup is best effort */}
+  return {ok:true,trustVersion:version,walTruncated};
+ }
+ publishTrust(nextVersion?:number){
+ const version=nextVersion??((this.db.get('SELECT MAX(version) AS v FROM trust').v??0)+1);
  const sorted=(a:Cbor[])=>a.sort((x,y)=>Buffer.compare(encode(x),encode(y)));
  const grouped=new Map<string,{brand:string;model:string;profiles:bigint[];newKeys:boolean}>();
  for(const m of this.models()){if(!m.qualified&&!this.cfg.attestation.allowExperimental)continue;const newKeys=this.newKeys(m);const k=JSON.stringify([m.brand,m.model,newKeys]);const g=grouped.get(k)??{brand:m.brand,model:m.model,profiles:[],newKeys};g.profiles.push(BigInt(m.profile));grouped.set(k,g);}

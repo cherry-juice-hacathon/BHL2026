@@ -207,3 +207,18 @@ test('web admin password, session, CSRF and audited controls',async()=>{
   expect((await fetch(url+'/admin/api/data/summary',{headers:{cookie:sessionCookie}})).status).toBe(401);
  }finally{await app.close();}
 },30000);
+
+
+test('demo reset requires opt-in, authenticated session, CSRF, explicit phrase and current password; wipes data and preserves monotonic trust',async()=>{
+ const f=fixture();f.issuer.cfg.adminPassword='separate-test-password-123';const cfg=f.issuer.cfg;
+ const module=await Test.createTestingModule({controllers:[AdminWebController],providers:[{provide:Issuer,useValue:f.issuer}]}).compile();const app=module.createNestApplication({bodyParser:false,logger:false});app.use(json({type:'application/json',limit:'16kb'}));
+ try{await app.listen(0,'127.0.0.1');const url=await app.getUrl();const login=await fetch(url+'/admin/api/login',{method:'POST',headers:{'content-type':'application/json','x-unplugpay-admin':'1'},body:JSON.stringify({password:cfg.adminPassword})});const cookie=login.headers.get('set-cookie')!.split(';')[0],csrf=(await login.json()).csrf;const body={confirmation:'RESETUJ SYSTEM',password:cfg.adminPassword};
+ const reset=(data:unknown=body,token=csrf,session=cookie)=>fetch(url+'/admin/api/reset',{method:'POST',headers:{cookie:session,'content-type':'application/json','x-csrf-token':token},body:JSON.stringify(data)});
+ expect((await reset()).status).toBe(403);cfg.allowDemoReset=true;expect((await reset(body,csrf,'')).status).toBe(401);expect((await reset(body,'wrong')).status).toBe(403);expect((await reset({...body,confirmation:'wrong'})).status).toBe(400);expect((await reset({...body,password:'wrong'})).status).toBe(401);
+ expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBeGreaterThan(0);
+ const previous=db.get('SELECT MAX(version) AS n FROM trust').n,meta=db.all('SELECT * FROM meta ORDER BY k');
+ const res=await reset();expect(res.status).toBe(200);expect((await res.json()).trustVersion).toBe(previous+1);
+ for(const row of db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")){if(['meta','trust','outbox','policies'].includes(row.name))continue;expect(db.get('SELECT COUNT(*) AS n FROM '+row.name).n).toBe(0);}
+ expect(db.all('SELECT * FROM meta ORDER BY k')).toEqual(meta);expect(db.get('SELECT COUNT(*) AS n FROM trust').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM outbox').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM policies').n).toBe(1);expect(f.issuer.models()).toEqual(cfg.attestation.models);expect(f.issuer.issuancePaused()).toBe(false);expect(db.get('SELECT COUNT(*) AS n FROM nodes').n).toBe(0);
+ }finally{await app.close();}
+},30000);

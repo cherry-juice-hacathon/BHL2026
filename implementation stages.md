@@ -81,3 +81,6 @@ Every implementation PR must update **Implemented** and **To implement** separat
 
 
 - Admin device CRUD branch: additive managed registry, historical rules retained, audited controls and signed trust publication. Backend HTTP regressions added; CI and live browser verification pending. No unsafe deletion of financial or signed records.
+
+
+- PoC reset: opt-in destructive admin action with typed confirmation, reauthentication, session/CSRF checks and transactional wipe; monotonic fresh trust and immutable deployment identity retained. CI/browser verification pending. No live reset executed.
