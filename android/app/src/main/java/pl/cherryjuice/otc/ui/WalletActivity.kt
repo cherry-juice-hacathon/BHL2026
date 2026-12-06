@@ -31,7 +31,6 @@ import android.view.View
 import android.widget.*
 import kotlinx.coroutines.*
 import pl.cherryjuice.otc.attestation.HardwareProfile
-import pl.cherryjuice.otc.attestation.UsageLimitEvidence
 import pl.cherryjuice.otc.issuer.*
 import pl.cherryjuice.otc.payment.*
 import pl.cherryjuice.otc.protocol.*
@@ -599,25 +598,36 @@ class WalletActivity:Activity() {
         minimumHeight=dp(48);setOnCheckedChangeListener { _,v->changed(v) }
         root.addView(this,LinearLayout.LayoutParams(-1,-2).apply {topMargin=dp(8);bottomMargin=dp(8)})
     }
-    private suspend fun strongestProfile():LocalCompatibility? {
-        val preflight=ActivationPreflight(secure())
-        return preflight.selectStrongest { preflight.probe(this,it) }
-    }
-    private suspend fun registerChecked():String {
-        try {
-            runtime=setup.register { profile ->
-                withContext(Dispatchers.Main.immediate) {
-                    if(profileChoice==profile && secure()) true
-                    else {
-                        val evidence=ActivationPreflight(secure()).probe(this@WalletActivity,profile)
-                        if(evidence==UsageLimitEvidence.INVALID) false
-                        else { profileChoice=profile;true }
-                    }
-                }
+    private fun preflight()=AttestationPreflight(this,secure(),setup.config()?.minOsPatch?:IssuerDeployment.MIN_OS_PATCH)
+
+    private fun showCompatibility(report:CompatibilityReport,target:LinearLayout) {
+        fun show(check:HardwareCheck,container:LinearLayout) {
+            val (prefix,color)=when(check.state) {
+                CheckState.PASS -> "✓" to green
+                CheckState.FAIL -> "✕" to Color.rgb(180,35,24)
+                CheckState.INFO -> "•" to amber
+                CheckState.UNKNOWN -> "—" to muted
             }
-        } catch(_:ProbeInterrupted) {
-            currentCoroutineContext().ensureActive()
-            return "Sprawdzenie telefonu przerwane. Spróbuj ponownie."
+            text(prefix+" "+check.label,16f,color,container,true)
+            text(check.detail,14f,muted,container)
+            space(8,container)
+        }
+        text("Deklaracje Androida",22f,bold=true,target=target)
+        val declarations=panel(target)
+        report.declarations.forEach { show(it,declarations) }
+        report.profiles.forEach { profile ->
+            text(profile.profile.name,22f,bold=true,target=target)
+            val card=panel(target)
+            profile.checks.forEach { show(it,card) }
+        }
+        text("Zgodność lokalna nie zastępuje kwalifikacji emitenta. Nie wykonano żadnego podpisu.",14f,muted,target)
+    }
+
+    private suspend fun registerChecked():String {
+        runtime=setup.register { profile ->
+            // Full issuer verification has already checked a fresh coin-key attestation.
+            // Recheck local declarations for the exact profile, without a signature.
+            preflight().inspectProfile(profile).compatible
         }
         justRegistered=true
         return "Portfel zarejestrowany"
@@ -632,7 +642,7 @@ class WalletActivity:Activity() {
             text(c.pseudonym,24f,target=card,bold=true)
             check("Bezpieczna blokada ekranu",secure(),card)
             check("Internet dostępny",online(),card)
-            button("Zarejestruj / wznów rejestrację") {
+            val retryRegistration=button("Zarejestruj / wznów rejestrację") {
                 launchAction("Rejestrowanie…") {
                     require(online()){"Połącz się z Internetem"}
                     require(secure()){"Ustaw bezpieczną blokadę ekranu"}
@@ -641,6 +651,23 @@ class WalletActivity:Activity() {
             }
             button("Ustaw blokadę ekranu",true){openSecuritySettings()}
             button("Sprawdź ponownie",true){renderSetup(c,"")}
+            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
+            root.addView(details)
+            retryRegistration.isEnabled=false
+            hardwareCheck?.cancel()
+            hardwareCheck=scope.launch {
+                val report=preflight().inspect()
+                ensureActive()
+                profileChoice=report.selected
+                retryRegistration.isEnabled=report.selected!=null && online()
+                if(report.selected==null) {
+                    text("Telefon niezgodny",26f,Color.rgb(180,35,24),details,true)
+                    showCompatibility(report,details)
+                } else {
+                    text("Telefon zgodny",24f,green,details,true)
+                    if(message.isNotBlank())showCompatibility(report,details)
+                }
+            }
             return
         }
         screen(step!=Step.WELCOME)
@@ -686,32 +713,29 @@ class WalletActivity:Activity() {
                 if(!secure()) {
                     spinner.visibility=View.GONE
                     result.text="Telefon niezgodny"
+                    result.setTextColor(Color.rgb(180,35,24))
                     status.text="Aby sprawdzić zgodność, ustaw blokadę ekranu."
                     lock.visibility=View.VISIBLE
+                    hardwareCheck=scope.launch {
+                        val report=preflight().inspect()
+                        ensureActive()
+                        if(step==Step.HARDWARE)showCompatibility(report,root)
+                    }
                 } else {
                     hardwareCheck?.cancel()
                     hardwareCheck=scope.launch {
-                        val chosen=try {
-                            strongestProfile()
-                        } catch(e:ProbeInterrupted) {
-                            ensureActive()
-                            spinner.visibility=View.GONE
-                            result.text="Sprawdzenie przerwane"
-                            status.text="Potwierdź test zabezpieczeń, aby sprawdzić telefon."
-                            retry.visibility=View.VISIBLE
-                            return@launch
-                        }
+                        val report=preflight().inspect()
                         ensureActive()
                         if(step!=Step.HARDWARE)return@launch
-                        profileChoice=chosen?.profile
+                        profileChoice=report.selected
                         spinner.visibility=View.GONE
-                        result.text=if(chosen!=null)"Telefon zgodny" else "Telefon niezgodny"
-                        result.setTextColor(if(chosen!=null)green else amber)
-                        if(chosen!=null) {
-                            if(chosen.limit==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
-                                status.text="Lokalny test przeszedł. Zgodność z wymaganiami emitenta sprawdzimy przy aktywacji."
-                            next.visibility=View.VISIBLE
-                        } else retry.visibility=View.VISIBLE
+                        result.text=if(report.selected!=null)"Telefon zgodny" else "Telefon niezgodny"
+                        result.setTextColor(if(report.selected!=null)green else Color.rgb(180,35,24))
+                        if(report.selected!=null)next.visibility=View.VISIBLE
+                        else {
+                            showCompatibility(report,root)
+                            retry.visibility=View.VISIBLE
+                        }
                     }
                 }
             }
@@ -760,8 +784,12 @@ class WalletActivity:Activity() {
         launchAction("Łączenie z UnplugPay…") {
             require(online()){"Połącz się z Internetem"}
             require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
-            val profile=profileChoice?:try { strongestProfile()?.profile?:error("Telefon niezgodny") }
-                catch(_:ProbeInterrupted){return@launchAction "Sprawdzenie telefonu przerwane. Spróbuj ponownie."}
+            val report=preflight().inspect()
+            val profile=report.selected
+            if(profile==null) {
+                step=Step.HARDWARE
+                return@launchAction "Telefon niezgodny"
+            }
             profileChoice=profile
             val conf=IssuerDeployment.setup(draftName,profile)
             withContext(Dispatchers.IO){setup.configure(conf)}
