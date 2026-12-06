@@ -63,6 +63,12 @@ internal object RegistrationErrors {
         return RegistrationFailure(step.label+": "+reason,e)
     }
 
+    fun diagnosticCode(e:Exception,hasProof:Boolean):String=when(e) {
+        is AttestationPolicyException -> e.reason.name
+        is UsageLimitException -> if(e.evidence==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED) "MISSING_405" else "INVALID_405"
+        else -> if(hasProof) "ATTESTATION_INVALID" else "KEY_GENERATION_FAILED"
+    }
+
     fun profileReason(e: Exception): String {
         if(e is CancellationException) throw e
         if(e is AttestationPolicyException) return e.reason.description
