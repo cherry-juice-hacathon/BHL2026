@@ -11,11 +11,14 @@ export class AdminSessions {
  private window=0;
  constructor(private readonly password?:string,private readonly clock=()=>Date.now()){}
  private clean(){const t=this.clock();for(const [k,s] of this.sessions)if(s.expires<=t||s.idle<=t)this.sessions.delete(k);}
- login(password:unknown){
+ verifyPassword(password:unknown){
   if(!this.password)throw new ServiceUnavailableException('Panel disabled');
   const t=this.clock();if(t>=this.window){this.window=t+300000;this.failures=0;}
   if(this.failures>=10)throw new HttpException('Try again later',429);
   if(typeof password!=='string'||password.length>256||!timingSafeEqual(digest(password),digest(this.password))){this.failures++;throw new UnauthorizedException('Invalid credentials');}
+ }
+ login(password:unknown){
+  this.verifyPassword(password);const t=this.clock();
   this.clean();if(this.sessions.size>=100)throw new ServiceUnavailableException('Session capacity');
   const token=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');
   this.sessions.set(token,{csrf,expires:t+28800000,idle:t+1800000});return {token,csrf};

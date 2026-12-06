@@ -46,3 +46,6 @@ The web console uses the implemented mobile palette (#14234B, #354EDB, #F1F4FA, 
 ### Managed device and ledger controls
 
 Device list supports adding exact attested identifiers, editing admission flags, archiving/restoring and irrevocable revocation. Use existing rounded form/dialog controls. Wallet caps, notes, manual quarantine and expired registration cleanup are administrative actions; signed financial data and historical trust remain read-only.
+
+
+- PoC danger zone at the bottom of each admin page: red Resetuj system button, confirmation modal, exact typed phrase and current password. Hide unless enabled in server config.

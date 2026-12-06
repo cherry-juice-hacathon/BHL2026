@@ -34,7 +34,7 @@ export class AdminWebController {
  @secureHeaders() @Get('api/data/:view') data(@Param('view') view:string,@Headers('cookie') cookie:string|undefined,@Query('after') after=''){
   this.sessions.get(cookie);if(typeof after!=='string'||after.length>128)throw new BadRequestException();const d=this.issuer.db;
   switch(view){
-   case 'summary':return {...this.admin.summary(this.bearer),issuancePaused:this.issuer.issuancePaused(),budget:this.issuer.issuanceBudget().toString(),maxBudget:this.issuer.cfg.issueBudget.toString(),maxCoin:uint(at(this.issuer.cfg.policy,1)).toString(),maxWallet:uint(at(this.issuer.cfg.policy,3)).toString(),minPatch:this.issuer.cfg.attestation.minPatch,experimentalAllowed:this.issuer.cfg.attestation.allowExperimental};
+   case 'summary':return {...this.admin.summary(this.bearer),issuancePaused:this.issuer.issuancePaused(),budget:this.issuer.issuanceBudget().toString(),maxBudget:this.issuer.cfg.issueBudget.toString(),maxCoin:uint(at(this.issuer.cfg.policy,1)).toString(),maxWallet:uint(at(this.issuer.cfg.policy,3)).toString(),minPatch:this.issuer.cfg.attestation.minPatch,experimentalAllowed:this.issuer.cfg.attestation.allowExperimental,demoResetAllowed:this.issuer.cfg.allowDemoReset===true};
    case 'wallets':return this.admin.wallets(this.bearer,after).map(w=>({...w,issued:d.get('SELECT total FROM issuance WHERE wallet=?',w.id)?.total??'0',budget:this.issuer.walletBudget(w.id).toString(),customBudget:d.get('SELECT budget FROM wallet_limits WHERE wallet=?',w.id)?.budget??null,note:this.note('wallets',w.id)}));
    case 'coins':return this.admin.coins(this.bearer,after).map(x=>({...x,note:this.note('coins',x.id)}));
    case 'conflicts':return this.admin.conflicts(this.bearer,after).map(x=>({...x,note:this.note('conflicts',x.coin+x.second)}));
@@ -46,6 +46,14 @@ export class AdminWebController {
    case 'serials':return d.all('SELECT serial FROM revoked_serials WHERE serial>? ORDER BY serial LIMIT 100',after).map(x=>({...x,note:this.note('serials',x.serial)}));
    default:throw new NotFoundException();
   }
+ }
+ @secureHeaders() @Post('api/reset') @HttpCode(200) reset(@Headers('cookie') cookie:string|undefined,@Headers('x-csrf-token') csrf:string|undefined,@Body() body:unknown){
+  this.sessions.get(cookie,csrf,true);
+  if(this.issuer.cfg.allowDemoReset!==true)throw new ForbiddenException('Demo reset disabled');
+  const b=body as {confirmation?:unknown;password?:unknown}|null;
+  if(b?.confirmation!=='RESETUJ SYSTEM')throw new BadRequestException('Explicit confirmation required');
+  this.sessions.verifyPassword(b.password);
+  try{return this.issuer.resetDemo();}catch{throw new BadRequestException('Reset rejected; no partial deletion');}
  }
  @secureHeaders() @Post('api/action') @HttpCode(200) action(@Headers('cookie') cookie:string|undefined,@Headers('x-csrf-token') csrf:string|undefined,@Body() body:unknown){
   this.sessions.get(cookie,csrf,true);const b=body as Record<string,unknown>;const d=this.issuer.db;
