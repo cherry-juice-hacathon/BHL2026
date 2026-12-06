@@ -7,7 +7,9 @@ Experimental demo only; no real funds. Node's built-in SQLite uses WAL, synchron
 - OTC_NETWORK_ID: 32-byte hex network identifier.
 - OTC_ISSUER_KEY_FILE: private P-256 PEM path, protected file permissions.
 - OTC_ROOT_FILES: JSON array of pinned root certificate file paths.
-- OTC_MODELS: JSON array of {brand,model,profile:1|2,newKeys:boolean,qualified:boolean}. Retain historical roots/model profiles; withdraw via admin API rather than deleting archive.
+- OTC_MODELS: JSON array of {brand,model,profile:1|2,usageLimit:'hardware'|'software',newKeys:boolean,qualified:boolean}. An empty array is allowed; then admit individual variants in the admin panel. Each entry is exact; missing usageLimit and duplicate variants are rejected. Retain historical roots/variants within this schema; withdraw via admin API rather than deleting archive.
+
+**Breaking pre-release device-policy change:** grouped device rules, old trust records and the old database schema are unsupported. Configure exact `OTC_MODELS` entries and provision a new test database or explicitly migrate verified individual permissions and ledger metadata outside this application. The backend refuses to start on the old grouped schema rather than silently granting access or deleting records. Android must use the current build and current trust package. No automatic data reset.
 - OTC_MIN_OS_PATCH: numeric floor.
 - OTC_ALLOW_EXPERIMENTAL=1 only for explicitly experimental devices; default false.
 - OTC_DB: path to SQLite DB; OTC_ADMIN_TOKEN: secret of at least 32 characters.
