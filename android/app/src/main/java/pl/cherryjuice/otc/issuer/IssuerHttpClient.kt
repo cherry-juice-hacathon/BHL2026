@@ -26,7 +26,19 @@ class IssuerHttpClient(base:String) {
             c.setFixedLengthStreamingMode(body.size)
             c.outputStream.use { it.write(body) }
             val status=c.responseCode
-            if(status !in 200..299) throw IssuerHttpException(status)
+            if(status !in 200..299) {
+                // Error bodies are untrusted; only a bounded, known machine code is surfaced.
+                val code=if(status==400) runCatching {
+                    val raw=c.errorStream?.use { input ->
+                        val out=java.io.ByteArrayOutputStream(); val buf=ByteArray(1024)
+                        while(true) { val n=input.read(buf);if(n<0)break;require(n<=4096-out.size());out.write(buf,0,n) }
+                        out.toString("UTF-8")
+                    }
+                    raw?.let { org.json.JSONObject(it).optString("code") }
+                        ?.takeIf { issuerPolicyMessage(it)!=null }
+                }.getOrNull() else null
+                throw IssuerHttpException(status,code)
+            }
             val result=c.inputStream.use { input ->
                 val out=java.io.ByteArrayOutputStream(); val buf=ByteArray(8192)
                 while(true) { val n=input.read(buf);if(n<0)break;require(n<=1024*1024-out.size());out.write(buf,0,n) }

@@ -12,7 +12,18 @@ import java.security.cert.CertificateException
 import java.security.GeneralSecurityException
 import java.util.concurrent.CancellationException
 
-internal class IssuerHttpException(val status: Int) : IOException("Issuer HTTP " + status)
+internal fun issuerPolicyMessage(code:String?):String?=when(code) {
+    "MODEL_NOT_LISTED" -> "Model lub profil nie znajduje się na liście dopuszczonych urządzeń emitenta."
+    "MODEL_NOT_QUALIFIED" -> "Model lub profil nie ma wymaganej kwalifikacji emitenta."
+    "NEW_KEYS_DISABLED" -> "Emitent nie zezwala na nowe klucze dla tego modelu i profilu."
+    "MODEL_REVOKED" -> "Model lub profil został odwołany przez emitenta."
+    "CERTIFICATE_REVOKED" -> "Certyfikat atestacji został odwołany przez emitenta."
+    "ATTESTATION_INVALID" -> "Atestacja urządzenia nie spełnia wymagań emitenta."
+    "ATTESTATION_REQUIRED" -> "Wymagana jest aktualna aplikacja z obsługą atestacji przy rejestracji."
+    else -> null
+}
+internal class IssuerHttpException(val status: Int,val policyCode:String?=null) :
+    IOException(issuerPolicyMessage(policyCode) ?: ("Issuer HTTP " + status))
 internal class RegistrationFailure(val explanation: String, cause: Throwable? = null) : IllegalStateException(explanation, cause)
 internal enum class RegistrationStep(val label: String) {
     IDENTITY("Przygotowanie klucza portfela"),
@@ -28,7 +39,7 @@ internal object RegistrationErrors {
         if(e is CancellationException) throw e
         if(e is RegistrationFailure) return e
         val reason=when(e) {
-            is IssuerHttpException -> when(e.status) {
+            is IssuerHttpException -> issuerPolicyMessage(e.policyCode) ?: when(e.status) {
                 400, 422 -> "Emitent odrzucił żądanie (HTTP ${e.status}); serwer nie podał szczegółowej przyczyny."
                 401, 403 -> "Emitent odmówił dostępu (HTTP ${e.status})."
                 429 -> "Zbyt wiele żądań. Spróbuj ponownie później."

@@ -26,7 +26,7 @@ enum class HardwareProfile(val securityLevel: Int) {
 enum class ProofAge { NEW_KEY, HISTORICAL, READY_VALIDATED }
 
 internal enum class AttestationPolicyReason(val description:String) {
-    MODEL_NOT_LISTED("Model lub profil nie znajduje się na liście dopuszczonych urządzeń emitenta."),
+    MODEL_NOT_LISTED("Model lub profil nie znajduje się na liście dopuszczonych urządzeń emitenta (brak wpisu lub kwalifikacji)."),
     MODEL_REVOKED("Model lub profil został odwołany przez emitenta."),
     MODEL_NOT_QUALIFIED("Model lub profil nie ma wymaganej kwalifikacji emitenta."),
     NEW_KEYS_DISABLED("Emitent nie zezwala na tworzenie nowych kluczy dla tego modelu i profilu.")

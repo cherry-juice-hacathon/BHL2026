@@ -3,7 +3,7 @@ import {coinId,domain,id,names,nonce,pub,sha,sign,verify,walletId} from '../prot
 import {validate} from '../protocol/schema';
 import {Config} from './config';
 import {LedgerDb} from './db';
-import {attest,Hardware,ModelRule} from './attestation';
+import {attest,Hardware,ModelRule,IssuerAttestationError} from './attestation';
 export const bytes=(x:Uint8Array)=>Buffer.from(x);
 export const now=()=>Math.floor(Date.now()/1000);
 export class ExpiredMintChallenge extends Error {}
@@ -58,23 +58,39 @@ export class Issuer{
  }
  registrationChallenge(v:Cbor){const [network,spki,name]=fields(v,3);check(bin(network).equals(this.network));const p=bin(spki,1,512);pub(p);const n=str(name,128);
  return this.db.tx(()=>{this.db.run('DELETE FROM registration WHERE expires<?',now());check(this.db.get('SELECT COUNT(*) AS n FROM registration').n<10000,'Challenge capacity');const c=nonce();this.db.run('INSERT INTO registration(challenge,spki,name,expires) VALUES(?,?,?,?)',c.toString('hex'),p,n,now()+300);return rec(c);});}
- register(v:Cbor){const [network,spki,name,challenge,sig]=fields(v,5);check(bin(network).equals(this.network));const p=bin(spki,1,512),n=str(name,128),c=bin(challenge),wid=walletId(p).toString('hex');
- verify(p,domain('OTC/REGISTER/v1',c,p),bin(sig,8,72));
- return this.db.tx(()=>{const ch=this.db.get('SELECT * FROM registration WHERE challenge=?',c.toString('hex'));check(ch&&bytes(ch.spki).equals(p)&&ch.name===n&&ch.expires>=now(),'Invalid challenge');const old=this.db.get('SELECT * FROM wallets WHERE id=?',wid);
- if(old){check(old.name===n&&bytes(old.spki).equals(p));return rec(decode(bytes(old.cert)),this.trust());}
+ register(v:Cbor){
+ if(v instanceof Map&&v.size===5)throw new IssuerAttestationError('ATTESTATION_REQUIRED');
+ const [request,sig]=fields(v,2),[network,spki,name,challenge,evidence]=fields(request,5);check(bin(network).equals(this.network));const p=bin(spki,1,512),n=str(name,128),c=bin(challenge),wid=walletId(p).toString('hex');
+ verify(p,domain('OTC/REGISTER-ATTESTED/v1',request),bin(sig,8,72));
+ return this.db.tx(()=>{const ch=this.db.get('SELECT * FROM registration WHERE challenge=?',c.toString('hex'));check(ch&&bytes(ch.spki).equals(p)&&ch.name===n&&ch.expires>=now(),'Invalid challenge');const [key,chain]=fields(evidence,2);
+ const certs=arr(chain,2,32).map(x=>bin(x,1,32768)),hashes=certs.map(sha);
+ const proof=rec(bin(key,1,512),hashes,c);
+ this.freshAttestation(proof,new Map(hashes.map((h,i)=>[h.toString('hex'),certs[i]])),c);
+ const old=this.db.get('SELECT * FROM wallets WHERE id=?',wid);
+ if(old){check(!old.revoked&&old.name===n&&bytes(old.spki).equals(p));return rec(decode(bytes(old.cert)),this.trust());}
  check(!ch.used);const body=rec(1n,this.network,p,1n,n);const cert=rec(...fields(body,5),sign(this.cfg.key,domain('OTC/WALLET-CERT/v1',body)));this.db.run('INSERT INTO wallets(id,spki,cert,name) VALUES(?,?,?,?)',wid,p,encode(cert),n);this.db.run('UPDATE registration SET used=1 WHERE challenge=?',c.toString('hex'));return rec(cert,this.trust());});}
  mintChallenge(v:Cbor){const [body,sig,cert]=fields(v,3),[net,wallet,request,amount]=fields(body,4);check(bin(net).equals(this.network));const a=uint(amount,true);check(a<=uint(at(this.cfg.policy,1)));const rid=hex(request);
  verify(bin(at(cert,2),1,512),domain('OTC/MINT-CHALLENGE/v1',body),bin(sig,8,72));
  return this.db.tx(()=>{const w=this.registered(cert);check(hex(wallet)===w);const old=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);if(old){check(old.amount===a.toString()&&(old.result||old.expires>=now()));return rec(bin(request),bytes(old.challenge));}
  check(this.db.get('SELECT COUNT(*) AS n FROM mint_requests WHERE wallet=? AND result IS NULL AND expires>=?',w,now()).n<32);const c=nonce();this.db.run('INSERT INTO mint_requests(wallet,request,amount,challenge,expires) VALUES(?,?,?,?,?)',w,rid,a.toString(),c,now()+300);return rec(bin(request),c);});}
+ /** Shared current-policy gate for registration, ISSUE and REFRESH. */
+ freshAttestation(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer):Hardware{
+  try {
+   check(arr(at(proof,1)).length<=Number(uint(at(this.cfg.policy,6))));
+   const models=this.models().map(m=>({...m,newKeys:this.newKeys(m),revoked:!!this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)}));
+   const h=attest(proof,certs,challenge,{...this.cfg.attestation,models},true);
+   if(h.serials.some(s=>this.db.get('SELECT 1 FROM revoked_serials WHERE serial=?',s)))throw new IssuerAttestationError('CERTIFICATE_REVOKED');
+   return h;
+  }catch(e){if(e instanceof IssuerAttestationError)throw e;throw new IssuerAttestationError('ATTESTATION_INVALID');}
+ }
  output(out:Cbor,bundle:Cbor,fresh:boolean,challenge?:Buffer):Hardware{
  validate('output',out);const pid=hex(at(out,2)),wid=hex(at(out,3)),spki=bin(at(out,1),1,512);
  const proof=dict(at(bundle,3)).get(pid)!;validate('proof',proof);check(id(names.proof,proof).toString('hex')===pid&&bin(at(proof,0),1,512).equals(spki));const binding=dict(at(bundle,5)).get(pid)!;validate('binding',binding);const b=at(binding,0);
  const cert=dict(at(bundle,6)).get(wid)!;check(this.walletCert(cert)===wid);
  check(bin(at(b,1)).equals(this.network)&&bin(at(b,2),1,512).equals(spki)&&hex(at(b,3))===pid&&hex(at(b,4))===wid&&eq(at(b,5),at(proof,2)));
  verify(bin(at(cert,2),1,512),domain('OTC/BIND/v1',b),bin(at(binding,1),8,72));
- const h=attest(proof,dict(at(bundle,4)),challenge??bin(at(proof,2)),{...this.cfg.attestation,models:this.models().map(m=>({...m,newKeys:this.newKeys(m)}))},fresh);
- if(fresh){check(arr(at(proof,1)).length<=Number(uint(at(this.cfg.policy,6))));check(this.permitted(h)&&!this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile));}return h;
+ const expected=challenge??bin(at(proof,2));
+ return fresh?this.freshAttestation(proof,dict(at(bundle,4)),expected):attest(proof,dict(at(bundle,4)),expected,{...this.cfg.attestation,models:this.models()},false);
  }
  permitted(h:Hardware){return !this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile)&&!h.serials.some(s=>this.db.get('SELECT 1 FROM revoked_serials WHERE serial=?',s));}
  storeCoin(origin:Buffer,index:number,out:Cbor,h:Hardware){const cid=coinId(origin,index).toString('hex'),raw=encode(out),key=sha(bin(at(out,1),1,512)).toString('hex');const old=this.db.get('SELECT * FROM coins WHERE id=?',cid);

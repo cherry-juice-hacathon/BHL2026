@@ -27,6 +27,19 @@ class RegistrationErrorsTest {
         assertFalse(message.contains("Exception"))
     }
 
+    @Test fun structuredIssuerPolicyCodesHaveSafeSpecificMessages() {
+        val codes=listOf("MODEL_NOT_LISTED","MODEL_NOT_QUALIFIED","NEW_KEYS_DISABLED","MODEL_REVOKED",
+            "CERTIFICATE_REVOKED","ATTESTATION_INVALID","ATTESTATION_REQUIRED")
+        val messages=codes.map { code ->
+            val e=IssuerHttpException(400,code)
+            assertFalse(e.message!!.contains("HTTP 400"))
+            assertTrue(RegistrationErrors.forStep(RegistrationStep.REGISTER,e).explanation.contains(e.message!!))
+            e.message
+        }
+        assertEquals(codes.size,messages.toSet().size)
+        assertEquals("Issuer HTTP 400",IssuerHttpException(400,"unknown-private-data").message)
+    }
+
     @Test fun unknownExceptionDoesNotExposeRawMessage() {
         val failure=IllegalStateException("raw provider stack and certificate")
         assertFalse(RegistrationErrors.userMessage(failure).contains("raw provider"))

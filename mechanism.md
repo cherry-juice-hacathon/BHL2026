@@ -216,7 +216,7 @@ session_auth_msg = C(["OTC/SESSION-AUTH/v1", network_id, session_id, wallet_id_A
 ready_msg   = C(["OTC/READY/v1", ready_body])                 // podpis portfela B, potwierdzenie przygotowania
 resume_msg  = C(["OTC/RESUME/v1", network_id, session_id, original_session_id, tx_id, coin_id, wallet_id_A, wallet_id_B])
 settlement_msg = C(["OTC/SETTLEMENT/v1", H(C(report_body))]) // podpis portfela nad pełnym raportem
-reg_msg     = C(["OTC/REGISTER/v1", reg_challenge, wallet_spki]) // dowód posiadania klucza portfela
+reg_msg     = C(["OTC/REGISTER-ATTESTED/v1", reg_body]) // podpis portfela nad pełnym żądaniem i atestacją
 trust_msg   = C(["OTC/TRUST-SIGN/v1", trust_id])                  // podpis emitenta pakietu zaufania
 bind_msg    = C(["OTC/BIND/v1", key_binding_body])               // powiązanie klucza monety z portfelem
 policy_hash = H(C(["OTC/POLICY/v1", policy]))
@@ -554,10 +554,15 @@ sequenceDiagram
     H-->>A: wallet_spki
     A->>E: wallet_spki + display_name (pseudonim)
     E-->>A: reg_challenge
+    A->>E: Pobierz podpisany pakiet zaufania
+    E-->>A: Pakiet zaufania
+    A->>H: Generuj tymczasowy klucz monety z reg_challenge
+    H-->>A: Klucz publiczny i łańcuch atestacji
     A->>H: Podpisz reg_msg kluczem portfela
     H-->>A: Podpis (dowód posiadania klucza)
-    A->>E: Podpis
-    E->>E: Weryfikacja podpisu, zapis wallet_id i wallet_spki
+    A->>E: reg_body + podpis
+    E->>E: Weryfikacja podpisu i świeżej atestacji wg polityki emisji
+    E->>E: Zapis wallet_id i wallet_spki tylko po akceptacji
     E-->>A: WalletCert + aktualny pakiet zaufania
     Note over E,A: Emisja
     E->>A: Challenge emisji + kwota + network_id
@@ -574,7 +579,7 @@ sequenceDiagram
 
 - Emitent podpisuje całe `mint_body`, w tym sieć, serial, wartość, właściciela (`owner_spki` i `owner_wallet_id`), hash atestacji i hash polityki.
 - W MVP emitent rejestruje tylko `wallet_id`, klucz publiczny portfela i pseudonim — **bez obowiązkowej weryfikacji tożsamości osoby**. Powiązanie portfela z tożsamością jest opcjonalną funkcją emitenta, zależną od modelu wdrożenia, i nie jest częścią protokołu.
-- Rejestracja wymaga **dowodu posiadania klucza portfela**: portfel podpisuje `reg_msg` z challenge emitenta kluczem portfela. Klucze monet nie są przy tym używane ani zużywane.
+- Rejestracja wymaga **dowodu posiadania klucza portfela i świeżej atestacji kwalifikowanego profilu**. `reg_body = record(network_id, wallet_spki, display_name, reg_challenge, record(attested_spki, chain_der))`. Portfel podpisuje pełne żądanie kluczem portfela. Emitent stosuje identyczny mechanizm kwalifikacji świeżego klucza jak dla emisji: konfiguracja modelu/profilu, kwalifikacja lub dopuszczony eksperyment, zgoda na nowe klucze, odwołania, łańcuch i challenge. Odrzucenie następuje przed zapisem portfela. Tymczasowy klucz nie jest finansowany ani używany do podpisu; atestacja nie dowodzi fizycznej współlokacji odrębnego klucza tożsamości. Dotychczasowe certyfikaty i monety zachowują ważność według istniejących zasad; nowe klucze zawsze podlegają bieżącej polityce.
 - `WalletCert` nie ma daty ważności i jest ważny do odwołania przez emitenta. **Rotacja klucza portfela** (P2) odbywa się online: emitent wystawia nowy certyfikat, portfel odświeża wszystkie swoje UTXO na nowe klucze powiązane z nowym portfelem (zachowanie wartości, §11), a po zakończeniu emitent odwołuje stary certyfikat. Historia pozostaje nienaruszona, a rotacja nie tworzy dodatkowej wartości.
 - Dane osobowe **nie** trafiają do certyfikatów, ofert ani historii transakcji. `display_name` jest pseudonimem i nie sugeruje zweryfikowanej tożsamości.
 - Każde wyjście ma `owner_wallet_id` potwierdzony podpisanym powiązaniem (§8.1). Stały `wallet_id` jest jawny dla każdego, kto otrzymuje DAG monety, a emitent po rozliczeniu odtwarza pełną historię obiegu i jednoznacznie przypisuje monety do portfeli. **Korelacja transakcji jest zamierzoną cechą audytową**, nie problemem do eliminacji; nadal bez danych osobowych.

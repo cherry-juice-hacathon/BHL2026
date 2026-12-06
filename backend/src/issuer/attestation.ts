@@ -2,9 +2,13 @@ import {X509Certificate} from 'node:crypto';
 import {Cbor,arr,at,bin,check,dict,str,uint} from '../protocol/cbor';
 import {id,names,pub,sha} from '../protocol/crypto';
 import {Der,der,expect,extensions,integer,oid} from './der';
-export interface ModelRule{brand:string;model:string;profile:number;newKeys:boolean;qualified:boolean}
+export interface ModelRule{brand:string;model:string;profile:number;newKeys:boolean;qualified:boolean;revoked?:boolean}
 export interface AttestationConfig{roots:Buffer[];models:ModelRule[];minPatch:number;allowExperimental:boolean;skewSeconds:number;mock:boolean}
 export interface Hardware{brand:string;model:string;profile:number;serials:string[];experimental:boolean;usageLimit?:'hardware'|'software'}
+export type AttestationPolicyCode='MODEL_NOT_LISTED'|'MODEL_NOT_QUALIFIED'|'NEW_KEYS_DISABLED'|'MODEL_REVOKED'|'CERTIFICATE_REVOKED'|'ATTESTATION_INVALID'|'ATTESTATION_REQUIRED';
+export class IssuerAttestationError extends Error {
+ constructor(readonly code:AttestationPolicyCode){super(code);}
+}
 const OID='1.3.6.1.4.1.11129.2.1.17';
 const allowedCritical=new Set(['2.5.29.15','2.5.29.19','2.5.29.14','2.5.29.35']);
 const constraints=new Set(['2.5.29.30','2.5.29.33','2.5.29.36','2.5.29.54']);
@@ -41,6 +45,9 @@ export function attest(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer,cfg:At
  const text=(i:number)=>{const b=expect(hw.get(i)!,4).data;check(b.length>0&&b.length<=256);return new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(b);};
  const brand=text(710),model=text(717);check(num(706)>=BigInt(cfg.minPatch));
  const rule=cfg.models.find(r=>r.brand===brand&&r.model===model&&r.profile===profile);
- check(rule&&(rule.qualified||cfg.allowExperimental)&&(!fresh||rule.newKeys),'Unqualified model/profile');
+ if(fresh&&rule?.revoked)throw new IssuerAttestationError('MODEL_REVOKED');
+ if(!rule)throw new IssuerAttestationError('MODEL_NOT_LISTED');
+ if(!rule.qualified&&!cfg.allowExperimental)throw new IssuerAttestationError('MODEL_NOT_QUALIFIED');
+ if(fresh&&!rule.newKeys)throw new IssuerAttestationError('NEW_KEYS_DISABLED');
  return {brand,model,profile,serials:chain.map(c=>BigInt('0x'+c.serialNumber).toString(16).padStart(Math.ceil(BigInt('0x'+c.serialNumber).toString(16).length/2)*2,'0')),experimental:!rule.qualified||usageLimit==='software',usageLimit};
 }
