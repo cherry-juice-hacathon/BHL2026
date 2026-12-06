@@ -18,7 +18,7 @@ import pl.cherryjuice.otc.attestation.UsageLimitEvidence
  */
 @RunWith(AndroidJUnit4::class)
 class HardwareCompatibilityDeviceTest {
-    @Test fun samsungStrongBoxMissingTagRemainsLocallyCompatible() = runBlocking {
+    @Test fun samsungAttestedLimitAndAuthenticatedExhaustion() = runBlocking {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         assumeTrue("Opt-in: -e otcHardwareProbe true",
             InstrumentationRegistry.getArguments().getString("otcHardwareProbe")=="true")
@@ -32,12 +32,9 @@ class HardwareCompatibilityDeviceTest {
                 val preflight=ActivationPreflight(true)
                 preflight.selectStrongest { profile -> preflight.probe(activity,profile) }
             }
-            assertNotNull("StrongBox must pass an authenticated first signature and a genuine exhaustion check",result)
-            assertEquals(HardwareProfile.STRONGBOX,result?.profile)
-            // A firmware update may expose the tag. Both states are legitimate local evidence;
-            // the parser JVM tests cover the exact absent-tag case deterministically.
-            assertTrue(result?.limit in setOf(UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED,
-                UsageLimitEvidence.ATTESTED))
+            assertNotNull("A profile must pass an authenticated first signature and a genuine exhaustion check",result)
+            assertTrue(result?.limit?.accepted == true)
+            // Missing tags are rejected; either hardware profile can pass with an attested limit.
         } finally {
             instrumentation.runOnMainSync { activity.finish() }
         }

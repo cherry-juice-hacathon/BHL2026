@@ -44,14 +44,14 @@ UnplugPay (OTC) umożliwia przekazywanie cyfrowej wartości pomiędzy smartfonam
 
 **Płatność nie zależy od serwera:** przyjęcie i dalsze wydanie poprawnie zweryfikowanej monety offline **nie wymaga** synchronizacji, autoryzacji ani potwierdzenia serwera. Odbiorca decyduje wyłącznie na podstawie lokalnej weryfikacji historii, podpisów i atestacji (§9) oraz posiadanego pakietu zaufania.
 
-**Pierwsza linia obrony — zapobieganie offline:** sprzętowy limit jednego podpisu na każdą monetę.
+**Pierwsza linia obrony — zapobieganie offline:** sprzętowy limit jednego podpisu na każdą monetę, jeśli dostępny. Programowy fallback nie daje tej gwarancji.
 
-**Druga linia obrony — wykrywanie po odzyskaniu łączności:** offline nie da się wykluczyć podwójnego wydania w każdych warunkach. Dlatego każdy portfel, który odzyska sieć, przesyła historię do emitenta. Emitent wykrywa konflikt dopiero wtedy, gdy otrzyma **obie** sprzeczne historie tej samej monety — mogą dotrzeć z różnych portfeli i w różnym czasie, a jeśli posiadacz jednej gałęzi nigdy się nie rozliczy, konflikt pozostanie niewykryty. Dwa różne ważne wydania tej samej monety są kryptograficznym dowodem złamania założenia sprzętowego: emitent rejestruje dowód, oznacza gałęzie jako sporne, blokuje portfel posiadacza spornej monety i rozsyła odwołania; wycofanie zaufania do modelu, profilu lub certyfikatu wymaga decyzji emitenta. **Późniejsze wykrycie nie cofa strat poniesionych już offline** — ogranicza jedynie dalsze szkody.
+**Druga linia obrony — wykrywanie po odzyskaniu łączności:** offline nie da się wykluczyć podwójnego wydania w każdych warunkach. Dlatego każdy portfel, który odzyska sieć, przesyła historię do emitenta. Emitent wykrywa konflikt dopiero wtedy, gdy otrzyma **obie** sprzeczne historie tej samej monety — mogą dotrzeć z różnych portfeli i w różnym czasie, a jeśli posiadacz jednej gałęzi nigdy się nie rozliczy, konflikt pozostanie niewykryty. Dwa różne ważne wydania tej samej monety są kryptograficznym dowodem konfliktu (dla sprzętowego limitu oznaczają naruszenie założenia sprzętowego): emitent rejestruje dowód, oznacza gałęzie jako sporne, blokuje portfel posiadacza spornej monety i rozsyła odwołania; wycofanie zaufania do modelu, profilu lub certyfikatu wymaga decyzji emitenta. **Późniejsze wykrycie nie cofa strat poniesionych już offline** — ogranicza jedynie dalsze szkody.
 
 **Trzecia linia obrony — limity** wartości pojedynczej monety i salda portfela, konfigurowane przez emitenta: ograniczają wartość pojedynczej monety i to, ile przyjmie jeden portfel, ale nie są globalnym limitem strat. Środki nie wygasają i nie mają limitu przeskoków — świadomie przedkładamy ciągłość działania w długotrwałym kryzysie nad ograniczenie czasu trwania ewentualnej szkody (§13). Dalsze wydawanie offline ogranicza jednak rozmiar dowodu monety — nie deklarujemy bezterminowej wydawalności offline.
 
 **MVP:**
-- Android API 31+ (testowane na API 36), profil sprzętowy StrongBox lub TEE z potwierdzonym sprzętowym limitem użyć,
+- Android API 31+ (testowane na API 36), profil sprzętowy StrongBox lub TEE z atestowanym limitem jednego użycia (sprzętowy preferowany, programowy jako fallback demonstracyjny),
 - transport: Google Nearby Connections (Bluetooth / Wi-Fi Direct, bez Internetu; wymaga Google Play services) za wymiennym interfejsem transportu, NFC opcjonalnie do rozpoczęcia sesji,
 - płatności z wieloma wejściami (do `max_inputs`) i najwyżej dwoma wyjściami: odbiorca i opcjonalna reszta, waluta OTC-TEST,
 - systemowa autoryzacja użytkownika (biometria lub PIN) przed każdym podpisem kluczem monety,
@@ -419,12 +419,13 @@ Własność i kwota wynikają z podpisanego dokumentu pochodzenia. Każde wejśc
 |---|---|---|
 | `STRONGBOX` | `attestationSecurityLevel = StrongBox`, `usageCountLimit [405] = 1` w hardwareEnforced | preferowany; dopuszczony po kwalifikacji modelu |
 | `TEE` | `attestationSecurityLevel = TrustedEnvironment`, `usageCountLimit [405] = 1` w hardwareEnforced | dopuszczony po kwalifikacji modelu |
-| `SOFTWARE` | cokolwiek innego | **odrzucony** w sieci produkcyjnej; brak programowego fallbacku |
+| `STRONGBOX` / `TEE` (fallback) | `[405] = 1` wyłącznie w softwareEnforced, pozostałe wymagania sprzętowe bez zmian | dopuszczony eksperymentalnie; brak gwarancji antyrollback |
+| `SOFTWARE` | programowy klucz lub brak poprawnego `[405]` | **odrzucony** poza MOCK |
 | `MOCK` | oddzielny `network_id` sieci testowej | wyłącznie do demonstracji wykrywania konfliktów (§21) |
 
 Flagi systemowe `android.hardware.keystore.single_use_key` / `limited_use_key` są **wskazówką lokalną, nie dowodem**. Test (§6.2) pokazał, że urządzenia mogą nie deklarować flag, a mimo to atestować limit jako egzekwowany sprzętowo. O przyjęciu klucza decyduje wyłącznie atestacja oraz lista dozwolonych modeli w pakiecie zaufania.
 
-**Kwalifikacja modelu i profilu.** Model trafia na listę dozwolonych dla danego profilu (StrongBox lub TEE) dopiero po kwalifikacji, która dla tego profilu potwierdza:
+**Kwalifikacja modelu i profilu.** Pełna kwalifikacja modelu dla danego profilu (StrongBox lub TEE) wymaga poniższych testów. Wpis eksperymentalny do demonstracyjnej listy dozwolonych jest możliwy przed pełną kwalifikacją zgodnie z polityką emitenta:
 
 1. wiarygodną atestację `usageCountLimit [405] = 1` w hardwareEnforced,
 2. odrzucenie drugiego podpisu po restarcie urządzenia,
@@ -434,7 +435,7 @@ Flagi systemowe `android.hardware.keystore.single_use_key` / `limited_use_key` s
 
 Jeśli model nie obsługuje wymaganej kombinacji w danym profilu, ten profil nie jest kwalifikowany. Aplikacja nie przechodzi wtedy po cichu na słabszy profil ani na podpis bez autoryzacji.
 
-Sama atestacja i odrzucenie drugiego, sekwencyjnego podpisu **nie dowodzą** pełnej odporności na rollback. Do zakończenia kwalifikacji wyniki testów i wpisy na liście dozwolonych są oznaczone jako **eksperymentalne**, a specyfikacja nie deklaruje udowodnionej odporności. Programowy fallback nie jest dopuszczony w sieci produkcyjnej w żadnym profilu.
+Sama atestacja i odrzucenie drugiego, sekwencyjnego podpisu **nie dowodzą** pełnej odporności na rollback. Do zakończenia kwalifikacji wyniki testów i wpisy na liście dozwolonych są oznaczone jako **eksperymentalne**, a specyfikacja nie deklaruje udowodnionej odporności. W demonstracyjnej sieci OTC-TEST dopuszczamy atestowany limit programowy dla sprzętowego klucza, z oznaczeniem eksperymentalnym. Nie uznajemy go za kwalifikację sprzętowej odporności na rollback.
 
 ### 6.2 Wyniki testu sprzętu (hardware spike)
 
@@ -483,7 +484,7 @@ fun generateCoinKey(alias: String, challenge: ByteArray, strongBox: Boolean): Ar
 }
 ```
 
-Kolejność prób: StrongBox → TEE — tylko gdy StrongBox jest niedostępny (`StrongBoxUnavailableException`) lub zbyt wolny, a polityka i lista modeli dopuszczają TEE dla tego modelu; profil klucza jest zapisywany i widoczny w interfejsie. Wynik zawsze przechodzi pełną walidację atestacji; nie istnieje ścieżka programowa. Klucz monety służy **wyłącznie** do podpisu wydania, wykupu lub odświeżenia — nigdy do handshake, ACK, testu posiadania ani logowania.
+Kolejność wyboru przy aktywacji: StrongBox hardware → TEE hardware → StrongBox software → TEE software (położenie tagu 405, nie poziom klucza). Każdy profil musi niezależnie przejść pełną walidację i politykę emitenta. Aktywowany portfel zachowuje profil; każdy nowy klucz jest ponownie weryfikowany. Klucz monety służy **wyłącznie** do podpisu wydania, wykupu lub odświeżenia — nigdy do handshake, ACK, testu posiadania ani logowania.
 
 **Klucz portfela** (`wallet_spki`) to zwykły klucz Keystore bez limitu użyć, generowany raz przy rejestracji. Uwierzytelnia oferty, powiązania kluczy monet z portfelem (`KeyBinding`), ACK, wznowienia i raporty rozliczeniowe.
 
@@ -501,7 +502,7 @@ flowchart TD
     R -->|Tak| X
     R -->|Nie| C{"Atestacja wiąże SPKI?"}
     C -->|Nie| X
-    C -->|Tak| D{"Profil StrongBox lub TEE i usageCountLimit = 1 w hardwareEnforced?"}
+    C -->|Tak| D{"Profil StrongBox lub TEE i usageCountLimit = 1 w jednej liście autoryzacji?"}
     D -->|Nie| X
     D -->|Tak| E{"GENERATED, SIGN, P-256, SHA-256, challenge?"}
     E -->|Nie| X
@@ -516,7 +517,7 @@ Weryfikator MUSI:
 
 - Zweryfikować ścieżkę X.509 do lokalnego, przypiętego korzenia z pakietu zaufania; nie ufać korzeniowi z paczki.
 - Poprawnie zinterpretować rozszerzenie Android Key Attestation (OID `1.3.6.1.4.1.11129.2.1.17`), stosując regułę pierwszego zaufanego wystąpienia rozszerzenia licząc od korzenia; nie ufać dodatkowym certyfikatom dopisanym przez nadawcę.
-- Wymagać profilu z §6.1, `usageCountLimit [405] = 1` w hardwareEnforced, `origin = GENERATED`, `purpose = SIGN`, krzywej P-256 i skrótu SHA-256.
+- Wymagać profilu z §6.1, `usageCountLimit [405] = 1` w hardwareEnforced (preferowane) albo softwareEnforced (fallback), nigdy w obu listach; `origin = GENERATED`, `purpose = SIGN`, krzywej P-256 i skrótu SHA-256.
 - Odczytać `attestationIdBrand` i `attestationIdModel` z hardwareEnforced i porównać z listą dozwolonych modeli.
 - Sprawdzić challenge oferty lub emisji; w historii — kryptograficzne powiązanie dowodu z kluczem i podpisanym wyjściem.
 - Sprawdzić `rootOfTrust` (verified boot `Verified`, `deviceLocked = true`) i minimalny poziom poprawek z polityki.
@@ -852,13 +853,15 @@ verifyBinding(out, bundle):
 
 **Granice parsera i rozmiaru.** Przed READY liczymy długość kanonicznej kompletnej paczki (włącznie z opakowaniem, receipt i dokładną liczbą witnessów) przy maksymalnej dopuszczalnej długości DER podpisu P-256 (72 bajty na podpis, z narzutem CBOR). Przy odbiorze podpisów sprawdzamy rzeczywisty rozmiar, liczbę i kanoniczność. Duże PREPARE i REPLAY idą jako stream z limitem bajtów przed alokacją i dekodowaniem (§15). Zmiana limitów transportu może uniemożliwić wznowienie niezaakceptowanej płatności; zapisany ACK można zawsze odzyskać krótkim RESUME w granicach limitu sterującego.
 
-Należy weryfikować wszystkie gałęzie historii aż do emisji, nie tylko ostatni transfer. Nie wolno sumować przodka i potomka jako odrębnych pieniędzy ani wielokrotnie liczyć współdzielonych przodków. Konflikt dwóch ważnych transakcji wydających to samo wejście oznacza naruszenie założenia sprzętowego lub kryptograficznego — portfel oznacza gałęzie jako sporne (kwarantanna), nie wybiera zwycięzcy i zgłasza dowód przy najbliższym rozliczeniu.
+Należy weryfikować wszystkie gałęzie historii aż do emisji, nie tylko ostatni transfer. Nie wolno sumować przodka i potomka jako odrębnych pieniędzy ani wielokrotnie liczyć współdzielonych przodków. Konflikt dwóch ważnych transakcji wydających to samo wejście oznacza podwójne wydanie; przy sprzętowym limicie naruszenie założenia sprzętowego lub kryptograficznego — portfel oznacza gałęzie jako sporne (kwarantanna), nie wybiera zwycięzcy i zgłasza dowód przy najbliższym rozliczeniu.
 
 Węzeł brakujący w paczce może pochodzić tylko z lokalnego cache dowodów zweryfikowanych wcześniej w całości. Odwołania i kwarantannę sprawdza się dla niego ponownie według bieżącego pakietu zaufania; brak elementu w cache nie omija walidacji.
 
 ---
 
-## 10. Dlaczego kopia telefonu nie tworzy pieniędzy
+## 10. Dlaczego kopia telefonu nie tworzy pieniędzy przy sprzętowym limicie
+
+Poniższy argument i diagram obowiązują wyłącznie dla zakwalifikowanego sprzętowego limitu. Dla fallbacku programowego odtworzenie stanu może umożliwić drugi podpis i podwójne wydanie offline; odbiorca nie ma gwarancji wykrycia przed synchronizacją.
 
 ```mermaid
 flowchart TD
@@ -1261,11 +1264,11 @@ Blokada `ledger_lock` obejmuje także odczyt wyników, aktualną kwalifikację, 
 |---|---|
 | Zmiana kwoty lub odbiorcy | Podpis całego `tx_body`; oferta podpisana przez odbiorcę |
 | Fałszywa emisja | Przypięty klucz emitenta w pakiecie zaufania |
-| Drugi transfer tej samej monety | Sprzętowy budżet jednego podpisu |
+| Drugi transfer tej samej monety | Sprzętowy budżet jednego podpisu tylko przy sprzętowym limicie; fallback nie zapewnia tej ochrony |
 | Kopia systemu lub keybloba | Warunkowa odporność sprzętowa (§6.2); wykrycie przy rozliczeniu (§11) |
 | Klon na inne urządzenie | Nieeksportowalny klucz |
 | Fałszywy certyfikat lub emulator | Walidacja korzenia, SPKI, challenge, profilu i listy modeli |
-| Programowy limit użycia | Odrzucenie bez `[405]` w hardwareEnforced |
+| Programowy limit użycia | Akceptacja wyłącznie z poprawnym `[405] = 1` w softwareEnforced i sprzętowym kluczem; brak gwarancji przeciw rollback, wykrywanie konfliktów po synchronizacji |
 | Złamanie sprzętu jednego modelu | Po otrzymaniu obu gałęzi: konflikt jako dowód → kwarantanna spornych monet i potomków, blokada portfela; wycofanie lub odwołanie modelu, profilu lub certyfikatu tylko decyzją emitenta. Limity z §13 ograniczają wartość monety i saldo portfela, nie łączną stratę. Nie cofa strat poniesionych offline, brak rekompensat w MVP |
 | Przestarzały pakiet zaufania | Rozsyłanie przy płatnościach; ostrzeżenie w interfejsie; znane odwołania nadal obowiązują |
 | Podszycie się pod odbiorcę | Certyfikat portfela wystawiony przez emitenta (pseudonim, bez weryfikacji tożsamości w MVP), nazwa na ekranie, porównanie tokenu |
@@ -1337,17 +1340,17 @@ Ekrany:
 
 | ID | Decyzja | Uzasadnienie | Konsekwencja |
 |---|---|---|---|
-| D1 | Sprzętowy klucz jednorazowy na każdą monetę (UTXO) | Jedyny dostępny dla aplikacji stan, którego rollback nie przywraca | Wymaga urządzeń z `[405]` w hardwareEnforced |
+| D1 | Sprzętowy klucz jednorazowy na każdą monetę (UTXO) | Stan sprzętowy przy potwierdzonej kwalifikacji | Gwarancja tylko z `[405]` w hardwareEnforced; fallback D11 jej nie zapewnia |
 | D2 | Otrzymane środki można wydać dalej offline | Odbiorca może zapłacić dalej bez sieci | Ryzyko rozejścia fałszywych monet przy złamaniu sprzętu → D3, D4 |
 | D3 | Warstwa rozliczenia z wykrywaniem konfliktów i odwołaniami | Druga linia obrony; wymóg obsługi synchronizacji i konfliktów | Serwer emitenta i panel emitenta |
 | D4 | Konfigurowalne limity wartości monety i salda portfela; techniczne limity paczki i grafu | Ograniczenie wartości pojedynczej monety, salda portfela i rozmiaru danych (nie globalny limit strat) | Moneta z dowodem przekraczającym limity techniczne wymaga odświeżenia online |
 | D5 | Certyfikaty portfeli, podpisane oferty i `owner_wallet_id` z `KeyBinding` w każdym wyjściu; rejestracja bez obowiązkowej weryfikacji tożsamości | Zamknięty krąg zarejestrowanych portfeli, jednoznaczne przypisanie monet do portfeli, audyt obiegu, nazwa odbiorcy na ekranie | `wallet_id` jawny dla uczestników otrzymujących DAG; korelacja to zamierzona cecha audytowa; blokada portfela nie identyfikuje osoby |
 | D6 | Lista dozwolonych modeli w atestacji | Flagi systemowe są niewiarygodne; trwałość zużycia trzeba testować per model | Nowe modele wymagają testu i aktualizacji pakietu zaufania |
-| D7 | Profil TEE dopuszczony obok StrongBox | Oba profile atestują `[405]` sprzętowo; StrongBox bywa wolniejszy | Każdy model i profil wymaga kwalifikacji (§6.1), do tego czasu wyniki są eksperymentalne; polityka może zawęzić do StrongBox |
+| D7 | Profil TEE dopuszczony obok StrongBox | Oba profile mogą atestować `[405]`; sprzętowy limit ma pierwszeństwo, StrongBox wygrywa przy równym poziomie | Każdy model i profil wymaga kwalifikacji (§6.1), do tego czasu wyniki są eksperymentalne; polityka może zawęzić do StrongBox |
 | D8 | Nearby Connections zamiast własnego BLE GATT + Noise | Szyfrowanie, podział danych i porównanie tokenu bez własnej implementacji | Zależność od Google Play services, brak wsparcia na urządzeniach bez tej usługi; transport za wymiennym interfejsem, więc własny BLE, NFC lub Noise można dodać bez zmiany protokołu |
 | D9 | Deterministyczny CBOR (RFC 8949) ze ścisłym profilem już w MVP | Standard z gotowymi bibliotekami; bez projektowania własnego formatu na hackathon | Trzeba potwierdzić, że biblioteki egzekwują profil; dodatkowa kontrola przez ponowne kodowanie |
 | D10 | Brak usług w tle; odwołania wędrują przy płatnościach | Oszczędność baterii, ograniczenia Androida | Odwołania docierają z opóźnieniem zależnym od ruchu |
-| D11 | Brak programowego fallbacku | Programowy limit nie chroni przed rollbackiem | Urządzenia bez wsparcia nie mogą uczestniczyć (poza siecią MOCK) |
+| D11 | Preferencja sprzętowego limitu; dopuszczony programowy fallback | Większa zgodność urządzeń; programowy limit nie chroni przed rollbackiem | Tylko demonstracyjne OTC-TEST; pozostałe wymagania atestacji bez zmian, jawne ryzyko double spending |
 | D12 | Tylko Android w MVP | iOS nie udostępnia kluczy z limitem użyć; emulacja karty wymaga uprawnienia Apple | iOS w planach rozwoju (§23) |
 | D13 | Brak limitu przeskoków i wygasania środków; ostrzeżenie zamiast blokady przy przestarzałym pakiecie zaufania | Ciągłość działania w długotrwałym kryzysie | Świadomie zwiększone ryzyko strat przy kompromitacji sprzętu |
 | D14 | Reszta dostępna po podpisie i atomowym zapisie, bez czekania na ACK; brak automatycznego odtwarzania środków | ACK potwierdza tylko dostarczenie; odtwarzanie po czasie powielałoby wartość | Niedostarczona płatność i utracony podpis to w MVP trwała strata nadawcy |
@@ -1423,7 +1426,7 @@ Zadania mają priorytety: **P0** — fundament, **P1** — kompletny demonstracy
   - *Gotowe, gdy:* tabela w §6.2 jest kompletna, a każdy model i profil ma status kwalifikacji (zakwalifikowany, eksperymentalny lub odrzucony).
 - [ ] **Z3. Jednorazowe klucze monet i atestacja** (§6.3, §6.4)
   - Generowanie kluczy z `setMaxUsageCount(1)` i autoryzacją użytkownika, `setDevicePropertiesAttestationIncluded(true)`; weryfikator atestacji: przypięty korzeń, `[405]`, marka i model z hardwareEnforced, profile, tryby nowego klucza i dowodu historycznego, `new_keys`, pełne odwołania certyfikatów i modeli z profilem, profil ważności certyfikatów z §6.4.
-  - *Gotowe, gdy:* klucz programowy, z `[405]` w softwareEnforced lub z modelu spoza listy jest odrzucany; model wycofany dla nowych kluczy nie przyjmuje nowych wyjść, ale jego historyczne dowody przechodzą; pełne odwołanie odrzuca także historię; drugi podpis po zużyciu klucza nie powstaje; nowy klucz z wygasłym certyfikatem jest odrzucany, a dowód historyczny z certyfikatem, który wygasł później, przechodzi.
+  - *Gotowe, gdy:* klucz programowy, bez poprawnego pojedynczego `[405] = 1` lub z modelu spoza listy jest odrzucany; sprzętowy klucz z `[405]` w softwareEnforced jest akceptowany jako fallback; model wycofany dla nowych kluczy nie przyjmuje nowych wyjść, ale jego historyczne dowody przechodzą; pełne odwołanie odrzuca także historię; drugi podpis po zużyciu klucza nie powstaje; nowy klucz z wygasłym certyfikatem jest odrzucany, a dowód historyczny z certyfikatem, który wygasł później, przechodzi.
 - [ ] **Z4. Kodowanie: deterministyczny CBOR** (§4.1)
   - Profil z §4.1 w Kotlinie (aplikacja) i TypeScripcie (serwer) na wybranych bibliotekach, kontrola przez ponowne kodowanie, separatory domen, wspólne wektory testowe bajtów CBOR i identyfikatorów, podpisy referencyjne, wektory pozytywne i negatywne.
   - *Gotowe, gdy:* bajty CBOR i identyfikatory liczone w aplikacji i na serwerze są identyczne dla wektorów testowych, podpisy z każdej implementacji weryfikują się w drugiej, a oba dekodery odrzucają wszystkie wektory negatywne.
@@ -1585,4 +1588,4 @@ OTC wyróżnia: wykorzystanie dostępnego dla każdej aplikacji mechanizmu klucz
 - [G+D Filia Unplugged](https://www.gi-de.com/en/currency-technology/digital-currency-ecosystem/offline-digital-payment).
 - [Apple — HCE w EOG](https://developer.apple.com/support/hce-transactions-in-apps).
 
-**Wniosek:** UnplugPay wykorzystuje sprzętowe ograniczenie jednorazowego podpisu jako lokalne źródło prawdy o możliwości wydania, a rozliczenie z wykrywaniem konfliktów, odwołania rozsyłane offline i limity ryzyka jako drugą i trzecią linię obrony. Nie jest gotowym, udowodnionym bezpiecznym systemem finansowym. Negatywny wynik testu sprzętu dla danego modelu oznacza wyłączenie tego modelu, a nie obejście przez programowy limit.
+**Wniosek:** UnplugPay wykorzystuje sprzętowe ograniczenie jednorazowego podpisu jako lokalne źródło prawdy o możliwości wydania, a rozliczenie z wykrywaniem konfliktów, odwołania rozsyłane offline i limity ryzyka jako drugą i trzecią linię obrony. Nie jest gotowym, udowodnionym bezpiecznym systemem finansowym. W demonstracyjnej sieci OTC-TEST dopuszczamy programowo egzekwowany limit jednego użycia sprzętowego klucza, ale bez gwarancji zapobiegania double spending offline. Konflikty można wykryć dopiero po otrzymaniu obu historii; nie cofa to strat.

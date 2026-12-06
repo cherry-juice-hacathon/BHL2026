@@ -665,8 +665,8 @@ class WalletActivity:Activity() {
                     text("Telefon niezgodny",26f,Color.rgb(180,35,24),details,true)
                     showCompatibility(report,details)
                 } else {
-                    text("Telefon zgodny",24f,green,details,true)
-                    if(message.isNotBlank())showCompatibility(report,details)
+                    text(if(report.softwareFallback)"Telefon zgodny — limit programowy" else "Telefon zgodny",24f,if(report.softwareFallback)amber else green,details,true)
+                    if(message.isNotBlank()||report.softwareFallback)showCompatibility(report,details)
                 }
             }
             return
@@ -730,9 +730,12 @@ class WalletActivity:Activity() {
                         if(step!=Step.HARDWARE)return@launch
                         profileChoice=report.selected
                         spinner.visibility=View.GONE
-                        result.text=if(report.selected!=null)"Telefon zgodny" else "Telefon niezgodny"
-                        result.setTextColor(if(report.selected!=null)green else Color.rgb(180,35,24))
-                        if(report.selected!=null)next.visibility=View.VISIBLE
+                        result.text=if(report.softwareFallback)"Telefon zgodny — limit programowy" else if(report.selected!=null)"Telefon zgodny" else "Telefon niezgodny"
+                        result.setTextColor(if(report.softwareFallback)amber else if(report.selected!=null)green else Color.rgb(180,35,24))
+                        if(report.selected!=null) {
+                            next.visibility=View.VISIBLE
+                            if(report.softwareFallback)showCompatibility(report,root)
+                        }
                         else {
                             showCompatibility(report,root)
                             retry.visibility=View.VISIBLE

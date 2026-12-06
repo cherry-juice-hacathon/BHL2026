@@ -13,7 +13,8 @@ import java.util.UUID
 data class CoinKey(val alias: String, val proof: KeyAttestation, val attestation: VerifiedAttestation)
 data class WalletKey(val alias: String, val spki: ByteArray)
 
-/** No private key leaves AndroidKeyStore. A profile is selected explicitly; no silent fallback. */
+/** No private key leaves AndroidKeyStore. The selected profile stays fixed; each coin is verified,
+ * including whether the signed usage limit is enforced in hardware or software. */
 class KeystoreManager(context: Context, private val verifier: AttestationVerifier) {
     private val walletKeys=WalletKeyStore(context)
     private val keyguard = requireNotNull(context.getSystemService(KeyguardManager::class.java))

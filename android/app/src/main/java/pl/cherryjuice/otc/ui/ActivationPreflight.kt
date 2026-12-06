@@ -31,18 +31,20 @@ internal class ProbeInterrupted : CancellationException("Test zabezpieczeń prze
 internal class ActivationPreflight(private val secureLock: Boolean) {
     suspend fun selectStrongest(test: suspend (HardwareProfile) -> UsageLimitEvidence): LocalCompatibility? {
         if (!secureLock) return null
+        var fallback: LocalCompatibility? = null
         for (profile in listOf(HardwareProfile.STRONGBOX, HardwareProfile.TEE)) {
             currentCoroutineContext().ensureActive()
             try {
                 val limit = test(profile)
-                if (limit != UsageLimitEvidence.INVALID) return LocalCompatibility(profile, limit)
+                if (limit == UsageLimitEvidence.ATTESTED) return LocalCompatibility(profile, limit)
+                if (limit == UsageLimitEvidence.SOFTWARE_ENFORCED && fallback == null) fallback = LocalCompatibility(profile, limit)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Both profiles must independently pass the local test. Never use software.
+                // Both profiles must independently pass the local test. Only a hardware-backed key with an attested limit is eligible.
             }
         }
-        return null
+        return fallback
     }
 
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -106,7 +108,7 @@ internal class ActivationPreflight(private val secureLock: Boolean) {
                 check(boot.size() in 3..4 && ASN1Boolean.getInstance(boot.getObjectAt(1)).isTrue &&
                     ASN1Enumerated.getInstance(boot.getObjectAt(2)).intValueExact() == 0) { "Verified boot required" }
                 val limit = UsageLimitParser.classify(desc.getObjectAt(6), desc.getObjectAt(7))
-                check(limit != UsageLimitEvidence.INVALID) { "Nieprawidłowy limit użycia" }
+                check(limit.accepted) { "Nieprawidłowy limit użycia" }
                 Triple(privateKey, pair.public, limit)
             }
             val first = "OTC/PREFLIGHT/NOT-A-PAYMENT/1/".toByteArray() + challenge

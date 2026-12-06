@@ -75,8 +75,15 @@ class AttestationVerifierTest {
         assertEquals(model, verifier().verify(fixture(), challenge, ProofAge.NEW_KEY, now).identity)
     }
 
-    @Test fun rejectsSoftwareLimitAndUnlockedDevice() {
-        reject { verifier().verify(fixture(hardwareLimit = false), challenge, ProofAge.NEW_KEY, now) }
+    @Test fun acceptsSoftwareLimitAsExperimentalInAllAges() {
+        for(age in ProofAge.entries) {
+            val result=verifier().verify(fixture(hardwareLimit = false), challenge, age, now)
+            assertEquals(UsageLimitEvidence.SOFTWARE_ENFORCED,result.usageLimit)
+            assertTrue(result.experimental)
+        }
+    }
+
+    @Test fun rejectsSoftwareKeyAndUnlockedDevice() {
         reject { verifier().verify(fixture(level = 0), challenge, ProofAge.NEW_KEY, now) }
         reject { verifier().verify(fixture(locked = false), challenge, ProofAge.NEW_KEY, now) }
     }
@@ -85,7 +92,7 @@ class AttestationVerifierTest {
         for (age in ProofAge.entries) {
             try {
                 verifier().verify(fixture(omitLimit = true), challenge, age, now)
-                fail("Issuer must reject absent hardware evidence in every mode")
+                fail("Issuer must reject absent limit evidence in every mode")
             } catch (e: UsageLimitException) {
                 assertEquals(UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED, e.evidence)
             }

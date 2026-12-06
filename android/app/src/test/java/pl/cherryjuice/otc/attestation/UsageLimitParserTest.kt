@@ -16,7 +16,7 @@ class UsageLimitParserTest {
             classify(DERTaggedObject(true, 706, ASN1Integer(202601L))))
     }
     @Test fun unknownEncodingIsNotVerified() {
-        assertEquals(UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED, classify(tag(DEROctetString(byteArrayOf(1)))))
+        assertEquals(UsageLimitEvidence.INVALID, classify(tag(DEROctetString(byteArrayOf(1)))))
     }
     @Test fun explicitHardwareOneIsAttested() {
         assertEquals(UsageLimitEvidence.ATTESTED, classify(tag(ASN1Integer(1L))))
@@ -26,8 +26,11 @@ class UsageLimitParserTest {
         assertEquals(UsageLimitEvidence.INVALID, classify(tag(ASN1Integer(0L))))
         assertEquals(UsageLimitEvidence.INVALID, classify(tag(ASN1Integer(1L)), tag(ASN1Integer(1L))))
     }
-    @Test fun softwareEnforcedOneNeverPasses() {
-        assertEquals(UsageLimitEvidence.INVALID,
-            UsageLimitParser.classify(DERSequence(tag(ASN1Integer(1L))), empty))
+    @Test fun softwareEnforcedOnePassesAsFallback() {
+        val one=tag(ASN1Integer(1L))
+        assertEquals(UsageLimitEvidence.SOFTWARE_ENFORCED, UsageLimitParser.classify(DERSequence(one), empty))
+        assertEquals(UsageLimitEvidence.INVALID, UsageLimitParser.classify(DERSequence(one), DERSequence(one)))
+        assertEquals(UsageLimitEvidence.INVALID, UsageLimitParser.classify(DERSequence(arrayOf<ASN1Encodable>(one,one)), empty))
+        assertEquals(UsageLimitEvidence.INVALID, UsageLimitParser.classify(DERSequence(tag(ASN1Integer(2L))), empty))
     }
 }

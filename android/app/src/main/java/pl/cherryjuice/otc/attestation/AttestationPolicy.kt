@@ -67,4 +67,4 @@ class AttestationPolicy(
 }
 
 data class KeyAttestation(val spki: ByteArray, val chainDer: List<ByteArray>, val challenge: ByteArray)
-data class VerifiedAttestation(val identity: ModelProfile, val osPatch: Int, val experimental: Boolean)
+data class VerifiedAttestation(val identity: ModelProfile, val osPatch: Int, val experimental: Boolean, val usageLimit: UsageLimitEvidence = UsageLimitEvidence.ATTESTED)
