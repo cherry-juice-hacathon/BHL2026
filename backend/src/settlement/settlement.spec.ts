@@ -215,6 +215,31 @@ test('web admin password, session, CSRF and audited controls',async()=>{
   expect(find().revoked).toBe(true);
   expect(f.issuer.modelVariants().find(m=>m.brand===fresh.brand&&m.usageLimit==='software')?.newKeys).toBe(true);
   expect((await action({action:'variant_save',...fresh,enabled:true})).status).toBe(400);
+  // Permanent revocation cannot be erased by deleting and recreating the profile.
+  const rejected=await action({action:'variant_delete',...fresh});expect(rejected.status).toBe(409);expect((await rejected.json()).reason).toBe('REVOKED');
+  expect((await action({action:'variant_delete',...hardware})).status).toBe(409);
+  const unused={brand:'unused',model:'typo',profile:2,usageLimit:'hardware'};
+  const sibling={...unused,usageLimit:'software'};
+  expect((await action({action:'variant_save',...unused,enabled:true})).status).toBe(200);
+  expect((await action({action:'variant_save',...sibling,enabled:true})).status).toBe(200);
+  const modelsBefore=await (await fetch(url+'/admin/api/data/models',{headers:{cookie:sessionCookie}})).json();
+  expect(modelsBefore.find((m:any)=>m.brand==='unused'&&m.usageLimit==='hardware').deleteBlock).toBeNull();
+  const beforeDelete=db.get('SELECT MAX(version) AS n FROM trust').n;
+  expect((await action({action:'variant_delete',...unused},'invalid')).status).toBe(403);
+  expect((await action({action:'variant_delete',...unused})).status).toBe(200);
+  expect(f.issuer.modelVariants().some(m=>m.brand==='unused'&&m.usageLimit==='hardware')).toBe(false);
+  expect(f.issuer.modelVariants().some(m=>m.brand==='unused'&&m.usageLimit==='software')).toBe(true);
+  expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(beforeDelete+1);
+  expect(arr(at(at(decode(f.issuer.trust()),0),6)).some(x=>at(x,0)==='unused'&&uint(at(x,4))===1n)).toBe(false);
+  expect((await action({action:'variant_delete',...unused})).status).toBe(409);
+  // Registration alone permanently protects a variant even with zero minted coins.
+  const owner=kp(),ownerPk=spki(owner.publicKey),name='registered only',ch=bin(at(f.issuer.registrationChallenge(rec(f.network,ownerPk,name)),0));
+  const req=f.registrationRequest(owner,name,ch,sibling.brand,sibling.model,ch,'software',2);
+  f.issuer.register(req);f.issuer.register(req);
+  expect(db.get('SELECT COUNT(*) AS n FROM variant_registrations WHERE brand=?','unused').n).toBe(1);
+  db.run('DELETE FROM registration WHERE challenge=?',ch.toString('hex'));
+  const registeredDelete=await action({action:'variant_delete',...sibling});
+  expect(registeredDelete.status).toBe(409);expect((await registeredDelete.json()).reason).toBe('REGISTERED');
   const wallet=f.wid.toString('hex'),coin=f.cid.toString('hex');
   expect((await action({action:'wallet_budget',wallet,budget:'0'})).status).toBe(200);expect(f.issuer.walletBudget(wallet)).toBe(0n);
   expect((await action({action:'wallet_budget',wallet,budget:null})).status).toBe(200);expect(f.issuer.walletBudget(wallet)).toBe(10000n);
@@ -332,4 +357,16 @@ test('rejects a database with grouped device permissions without deleting financ
  expect(()=>new LedgerDb(f.issuer.cfg)).toThrow('Old grouped device-policy database');
  expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(1);
  expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(previous);
+},30000);
+
+test('historical coin reference blocks deletion independently of registration',()=>{
+ const f=fixture(),m={brand:'coin-only',model:'fixture',profile:1,usageLimit:'hardware' as const};
+ db.run('INSERT INTO model_variants VALUES(?,?,?,?,1,1,0,0)',m.brand,m.model,m.profile,m.usageLimit);
+ expect(f.issuer.variantDeleteBlock(m)).toBeNull();
+ // Isolate the ledger reference check from registration; existing coin rows are retained after spending.
+ const original=db.get('SELECT hardware FROM coins WHERE id=?',f.cid.toString('hex'));
+ db.run('UPDATE coins SET hardware=? WHERE id=?',JSON.stringify({...JSON.parse(original.hardware),...m}),f.cid.toString('hex'));
+ expect(f.issuer.variantDeleteBlock(m)).toBe('COINS');
+ expect(db.get('SELECT COUNT(*) AS n FROM variant_registrations WHERE brand=?',m.brand).n).toBe(0);
+ expect(f.issuer.variantDeleteBlock({...m,usageLimit:'software'})).toBe('NOT_FOUND');
 },30000);
