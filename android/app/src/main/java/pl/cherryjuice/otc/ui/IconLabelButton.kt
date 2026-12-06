@@ -53,7 +53,8 @@ internal class IconLabelButton(context:Context):Button(context) {
         val glyph=iconSize()
         val label=labelText()
         val horizontal=iconPosition==IconPosition.START||iconPosition==IconPosition.END
-        val widthBudget=(availableWidth-if(horizontal)glyph.width+if(label.isNotEmpty())iconGap else 0 else 0).coerceAtLeast(1)
+        val occupied=if(horizontal)glyph.width+(if(label.isNotEmpty())iconGap else 0) else 0
+        val widthBudget=(availableWidth-occupied).coerceAtLeast(1)
         val labelWidth=minOf(desiredLabelWidth(label),widthBudget)
         val layout=if(labelWidth==0)null else StaticLayout.Builder.obtain(label,0,label.length,labelPaint(),labelWidth)
             .setAlignment(if(startAligned())Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_CENTER)
@@ -81,6 +82,9 @@ internal class IconLabelButton(context:Context):Button(context) {
         val content=measureContent((width-paddingLeft-paddingRight).coerceAtLeast(0))
         val wantedHeight=maxOf(suggestedMinimumHeight,minHeight,content.bounds.size.height+paddingTop+paddingBottom)
         val height=resolveSize(wantedHeight,heightMeasureSpec)
+        // Keep TextView's native internal layout available for accessibility and focus.
+        super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),
+            MeasureSpec.makeMeasureSpec(height,MeasureSpec.EXACTLY))
         measuredContent=content
         setMeasuredDimension(width,height)
     }
@@ -106,6 +110,12 @@ internal class IconLabelButton(context:Context):Button(context) {
             layout.draw(canvas)
             canvas.restoreToCount(labelSave)
         }
+    }
+
+    override fun onTextChanged(text:CharSequence?,start:Int,lengthBefore:Int,lengthAfter:Int){
+        super.onTextChanged(text,start,lengthBefore,lengthAfter)
+        measuredContent=null
+        if(contentIcon!=null)requestLayout()
     }
 
     override fun drawableStateChanged(){
