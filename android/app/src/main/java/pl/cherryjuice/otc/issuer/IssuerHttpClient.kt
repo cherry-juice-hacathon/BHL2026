@@ -8,7 +8,7 @@ import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 
 /**
- * Proposed CBOR HTTP contract; no backend routes currently exist.
+ * CBOR HTTP contract.
  * HTTPS only, bounded response, no redirects, no secrets/logging.
  */
 class IssuerHttpClient(base:String) {
@@ -25,7 +25,8 @@ class IssuerHttpClient(base:String) {
             c.setRequestProperty("Accept","application/cbor")
             c.setFixedLengthStreamingMode(body.size)
             c.outputStream.use { it.write(body) }
-            require(c.responseCode in 200..299) { "Issuer HTTP "+c.responseCode }
+            val status=c.responseCode
+            if(status !in 200..299) throw IssuerHttpException(status)
             val result=c.inputStream.use { input ->
                 val out=java.io.ByteArrayOutputStream(); val buf=ByteArray(8192)
                 while(true) { val n=input.read(buf);if(n<0)break;require(n<=1024*1024-out.size());out.write(buf,0,n) }

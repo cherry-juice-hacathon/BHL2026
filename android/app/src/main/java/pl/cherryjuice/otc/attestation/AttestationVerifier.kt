@@ -28,7 +28,7 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
         val root = policy.roots.singleOrNull { it == chain.last() }
             ?: throw IllegalArgumentException("Unpinned root")
         require(chain.size >= 2)
-        require(chain.none { it.serialNumber in policy.revokedSerials })
+        require(chain.none { it.serialNumber in policy.revokedSerials }) { "Revoked attestation certificate" }
 
         // The root-most occurrence is authoritative; appended subordinate attestations are rejected.
         val leaf = chain.asReversed().firstOrNull { it.getExtensionValue(OID) != null }
@@ -58,14 +58,14 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
         require(integer(hardware, 10) == 1 && integer(hardware, 702) == 0) // P-256, GENERATED
         val boot = ASN1Sequence.getInstance(hardware.getValue(704))
         require(boot.size() in 3..4)
-        require(ASN1Boolean.getInstance(boot.getObjectAt(1)).isTrue)
-        require(ASN1Enumerated.getInstance(boot.getObjectAt(2)).intValueExact() == 0)
+        require(ASN1Boolean.getInstance(boot.getObjectAt(1)).isTrue) { "Verified boot required" }
+        require(ASN1Enumerated.getInstance(boot.getObjectAt(2)).intValueExact() == 0) { "Verified boot required" }
         val model = ModelProfile(utf8(hardware, 710), utf8(hardware, 717), profile)
-        require(policy.permits(model, age)) { "Model/profile not permitted" }
+        policy.rejectionReason(model, age)?.let { throw AttestationPolicyException(it) }
         val patch = integer(hardware, 706)
-        require(patch >= policy.minOsPatch)
-        if (policy.minVendorPatch > 0) require(integer(hardware, 718) >= policy.minVendorPatch)
-        if (policy.minBootPatch > 0) require(integer(hardware, 719) >= policy.minBootPatch)
+        require(patch >= policy.minOsPatch) { "OS patch below minimum" }
+        if (policy.minVendorPatch > 0) require(integer(hardware, 718) >= policy.minVendorPatch) { "Vendor patch below minimum" }
+        if (policy.minBootPatch > 0) require(integer(hardware, 719) >= policy.minBootPatch) { "Boot patch below minimum" }
         return VerifiedAttestation(model, patch, policy.isExperimental(model) || usage == UsageLimitEvidence.SOFTWARE_ENFORCED, usage)
     }
 
@@ -101,9 +101,9 @@ class AttestationVerifier(private val policy: AttestationPolicy) {
             // Choose one common instant within the configured clock tolerance for full PKIX.
             val low = chain.maxOf { it.notBefore.time }
             val high = chain.minOf { it.notAfter.time }
-            require(low <= high)
+            require(low <= high) { "Attestation certificate validity" }
             val time = now.coerceIn(low, high)
-            require(time >= now - policy.clockSkewMillis && time <= now + policy.clockSkewMillis)
+            require(time >= now - policy.clockSkewMillis && time <= now + policy.clockSkewMillis) { "Attestation certificate validity" }
             chain.forEach { it.checkValidity(Date(time)) }
             val params = PKIXParameters(setOf(TrustAnchor(root, null))).apply {
                 isRevocationEnabled = false // issuer-supplied offline revocation list checked above

@@ -45,7 +45,7 @@ class KeystoreManager(context: Context, private val verifier: AttestationVerifie
             val info = KeyFactory.getInstance("EC", "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java)
             val expectedLevel = if (profile == HardwareProfile.STRONGBOX)
                 KeyProperties.SECURITY_LEVEL_STRONGBOX else KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT
-            check(info.securityLevel == expectedLevel && info.isUserAuthenticationRequired)
+            check(info.securityLevel == expectedLevel && info.isUserAuthenticationRequired) { "Unexpected key security level or authentication" }
             val proof = KeyAttestation(pair.public.encoded,
                 requireNotNull(ks.getCertificateChain(alias)).map { it.encoded }, nonce)
             val verified = verifier.verify(proof, nonce, ProofAge.NEW_KEY)

@@ -624,13 +624,15 @@ class WalletActivity:Activity() {
     }
 
     private suspend fun registerChecked():String {
-        runtime=setup.register { profile ->
-            // Full issuer verification has already checked a fresh coin-key attestation.
-            // Recheck local declarations for the exact profile, without a signature.
-            preflight().inspectProfile(profile).compatible
-        }
-        justRegistered=true
-        return "Portfel zarejestrowany"
+        return try {
+            runtime=setup.register { profile ->
+                // Recheck the exact issuer-validated profile without signing.
+                preflight().inspectProfile(profile).compatible
+            }
+            justRegistered=true
+            "Portfel zarejestrowany"
+        } catch(e:CancellationException) { throw e }
+        catch(e:Exception) { RegistrationErrors.userMessage(e) }
     }
     private fun renderSetup(c:SetupConfig?,message:String) {
         hardwareCheck?.cancel();hardwareCheck=null
@@ -638,12 +640,14 @@ class WalletActivity:Activity() {
             screen(true)
             text("UnplugPay",28f,bold=true)
             heading("Dokończ rejestrację","Aktywacja portfela u emitenta")
-            status=text(message.ifBlank{"Rejestracja wymaga połączenia z emitentem."},18f,muted)
+            status=text(message.ifBlank{"Rejestracja wymaga połączenia z emitentem."},18f,
+                if(message.isNotBlank())Color.rgb(180,35,24) else muted)
+            status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
             val card=panel()
             text(c.pseudonym,24f,target=card,bold=true)
             check("Bezpieczna blokada ekranu",secure(),card)
             check("Internet dostępny",online(),card)
-            val retryRegistration=button("Zarejestruj / wznów rejestrację") {
+            button("Zarejestruj / wznów rejestrację") {
                 launchAction("Rejestrowanie…") {
                     require(online()){"Połącz się z Internetem"}
                     require(secure()){"Ustaw bezpieczną blokadę ekranu"}
@@ -652,23 +656,8 @@ class WalletActivity:Activity() {
             }
             button("Ustaw blokadę ekranu",true){openSecuritySettings()}
             button("Sprawdź ponownie",true){renderSetup(c,"")}
-            val details=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
-            root.addView(details)
-            retryRegistration.isEnabled=false
-            hardwareCheck?.cancel()
-            hardwareCheck=scope.launch {
-                val report=preflight().inspect()
-                ensureActive()
-                profileChoice=report.selected
-                retryRegistration.isEnabled=report.selected!=null
-                if(report.selected==null) {
-                    text("Telefon niezgodny",26f,Color.rgb(180,35,24),details,true)
-                    showCompatibility(report,details)
-                } else {
-                    text(if(report.softwareFallback)"Telefon zgodny — limit programowy" else "Telefon zgodny",24f,if(report.softwareFallback)amber else green,details,true)
-                    if(message.isNotBlank()||report.softwareFallback)showCompatibility(report,details)
-                }
-            }
+            // Registration is an issuer-policy check, not the initial hardware diagnostic.
+            // Retrying performs the full check again; do not dump Android declarations here.
             return
         }
         screen(step!=Step.WELCOME)

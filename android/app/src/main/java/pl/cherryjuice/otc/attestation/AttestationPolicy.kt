@@ -25,6 +25,14 @@ enum class HardwareProfile(val securityLevel: Int) {
 }
 enum class ProofAge { NEW_KEY, HISTORICAL, READY_VALIDATED }
 
+internal enum class AttestationPolicyReason(val description:String) {
+    MODEL_NOT_LISTED("Model lub profil nie znajduje się na liście dopuszczonych urządzeń emitenta."),
+    MODEL_REVOKED("Model lub profil został odwołany przez emitenta."),
+    MODEL_NOT_QUALIFIED("Model lub profil nie ma wymaganej kwalifikacji emitenta."),
+    NEW_KEYS_DISABLED("Emitent nie zezwala na tworzenie nowych kluczy dla tego modelu i profilu.")
+}
+internal class AttestationPolicyException(val reason:AttestationPolicyReason) : IllegalArgumentException(reason.name)
+
 data class ModelProfile(val brand: String, val model: String, val profile: HardwareProfile)
 data class ModelRule(val identity: ModelProfile, val newKeys: Boolean, val qualified: Boolean)
 
@@ -59,11 +67,14 @@ class AttestationPolicy(
 
     internal fun isExperimental(identity: ModelProfile): Boolean = models[identity]?.qualified != true
 
-    fun permits(identity: ModelProfile, age: ProofAge): Boolean {
-        val rule = models[identity] ?: return false
-        return identity !in revokedModels && (rule.qualified || allowExperimental) &&
-            (age == ProofAge.HISTORICAL || rule.newKeys)
+    internal fun rejectionReason(identity:ModelProfile, age:ProofAge):AttestationPolicyReason? {
+        if(identity in revokedModels)return AttestationPolicyReason.MODEL_REVOKED
+        val rule=models[identity] ?: return AttestationPolicyReason.MODEL_NOT_LISTED
+        if(!rule.qualified && !allowExperimental)return AttestationPolicyReason.MODEL_NOT_QUALIFIED
+        if(age!=ProofAge.HISTORICAL && !rule.newKeys)return AttestationPolicyReason.NEW_KEYS_DISABLED
+        return null
     }
+    fun permits(identity: ModelProfile, age: ProofAge): Boolean = rejectionReason(identity,age)==null
 }
 
 data class KeyAttestation(val spki: ByteArray, val chainDer: List<ByteArray>, val challenge: ByteArray)

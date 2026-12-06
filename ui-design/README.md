@@ -31,3 +31,8 @@ When a local authenticated key-exhaustion test succeeds but the usage-limit atte
 ### Current compatibility behavior (supersedes earlier runtime test)
 
 Automatically inspect Android declarations and signed attestation tags without signing or prompting for biometric authentication. A hardware-limit success shows “Telefon zgodny” and Continue; a software-limit fallback displays an amber “Telefon zgodny — limit programowy”, details and Continue. An unsuccessful screen displays “Telefon niezgodny”, with green passed checks, red missing/invalid required parameters, amber informational declarations and gray unavailable checks, grouped by StrongBox and TEE. Include missing tag numbers and required values. An explicit software tag 405 = 1 is amber rather than red; all other required checks remain unchanged. Hardware limit takes precedence over profile (StrongBox then TEE). No manual profile choice or separate diagnostic screen. Issuer qualification is still mandatory.
+
+
+### Issuer registration retry
+
+On the issuer registration screen, show a concise red reason for activation failure (including up to two profile-specific rejection reasons if applicable). Do not repeat the hardware compatibility declaration list. Keep the retry and secure-lock controls; retry performs full issuer and local verification again.

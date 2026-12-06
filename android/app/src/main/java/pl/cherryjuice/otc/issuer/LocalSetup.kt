@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Base64
 import pl.cherryjuice.otc.attestation.HardwareProfile
 import pl.cherryjuice.otc.attestation.AttestationVerifier
-import pl.cherryjuice.otc.attestation.UsageLimitException
 import pl.cherryjuice.otc.attestation.UsageLimitEvidence
 import pl.cherryjuice.otc.crypto.KeystoreManager
 import java.security.KeyStore
@@ -60,22 +59,31 @@ class LocalSetup(context:Context) {
     }
     /** Provisional endpoint contract: exact fields are documented in android/issuer-contract.md. */
     suspend fun register(checkLocal: suspend (HardwareProfile)->Boolean):WalletRuntime=withContext(Dispatchers.IO) {
-        open()?.let { return@withContext it }
+        registrationStep(RegistrationStep.STORAGE){open()}?.let { return@withContext it }
         val c=requireNotNull(config());val client=IssuerHttpClient(c.url)
-        val alias=prefs.getString("alias",null)?:keys.generate().alias.also {
-            check(prefs.edit().putString("alias",it).commit())
+        val (alias,spki)=registrationStep(RegistrationStep.IDENTITY) {
+            val a=prefs.getString("alias",null)?:keys.generate().alias.also {
+                check(prefs.edit().putString("alias",it).commit())
+            }
+            a to Bytes.of(keys.publicKey(a))
         }
-        val spki=Bytes.of(keys.publicKey(alias))
-        val response=decode(client.registrationChallenge(record(b(c.networkId),b(spki),Cbor.Text(c.pseudonym))))
-        require(response.values.keys==setOf(uint(0)))
-        val challenge=response[0].bytesValue();require(challenge.size==32)
-        val sig=keys.sign(alias,ProtocolIds.registrationMessage(challenge,spki))
-        val registered=decode(client.register(record(b(c.networkId),b(spki),Cbor.Text(c.pseudonym),b(challenge),bytes(sig))))
-        require(registered.values.keys==setOf(uint(0),uint(1)))
-        val cert=registered[0].dict(); val trust=registered[1].bytesValue().copy()
-        require(WalletCertificates.verify(cert,c.networkId,c.issuerSpki)==ProtocolIds.walletId(spki))
-        require(cert[2].bytesValue()==spki && cert[4].textValue()==c.pseudonym)
-        val verified=TrustVerifier(c.issuerConfig()).verify(trust)
+        val challenge=registrationStep(RegistrationStep.CHALLENGE) {
+            val response=decode(client.registrationChallenge(record(b(c.networkId),b(spki),Cbor.Text(c.pseudonym))))
+            require(response.values.keys==setOf(uint(0)))
+            response[0].bytesValue().also { require(it.size==32) }
+        }
+        val sig=registrationStep(RegistrationStep.IDENTITY){keys.sign(alias,ProtocolIds.registrationMessage(challenge,spki))}
+        val registered=registrationStep(RegistrationStep.REGISTER) {
+            decode(client.register(record(b(c.networkId),b(spki),Cbor.Text(c.pseudonym),b(challenge),bytes(sig)))).also {
+                require(it.values.keys==setOf(uint(0),uint(1)))
+            }
+        }
+        val (cert,trust,verified)=registrationStep(RegistrationStep.TRUST) {
+            val cert=registered[0].dict();val trust=registered[1].bytesValue().copy()
+            require(WalletCertificates.verify(cert,c.networkId,c.issuerSpki)==ProtocolIds.walletId(spki))
+            require(cert[2].bytesValue()==spki && cert[4].textValue()==c.pseudonym)
+            Triple(cert,trust,TrustVerifier(c.issuerConfig()).verify(trust))
+        }
         // The local check is provisional. Final selection must pass the actual issuer policy,
         // pinned roots, model permission, verified boot, patch floor and current revocations.
         require(prefs.getString("cert",null)==null && prefs.getString("initial_trust",null)==null) {
@@ -83,7 +91,6 @@ class LocalSetup(context:Context) {
         }
         val manager=KeystoreManager(app,AttestationVerifier(verified.snapshot.attestationPolicy))
         val failures=linkedMapOf<HardwareProfile,String>()
-        var missingLimit=false
         var selected:HardwareProfile?=null
         var fallback:HardwareProfile?=null
         for(profile in listOf(HardwareProfile.STRONGBOX,HardwareProfile.TEE)) {
@@ -93,7 +100,7 @@ class LocalSetup(context:Context) {
                 // Never published, funded or signed with.
                 KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(disposable.alias) }
                 if(!checkLocal(profile)) {
-                    failures[profile]="LOCAL_TEST_FAILED"
+                    failures[profile]="Lokalna kontrola klucza nie powiodła się."
                     continue
                 }
                 if(disposable.attestation.usageLimit==UsageLimitEvidence.ATTESTED) {
@@ -103,20 +110,19 @@ class LocalSetup(context:Context) {
                 if(fallback==null)fallback=profile
             } catch(e:Exception) {
                 if(e is java.util.concurrent.CancellationException)throw e
-                if(e is UsageLimitException && e.evidence==UsageLimitEvidence.ATTESTATION_LIMIT_NOT_EXPOSED)
-                    missingLimit=true
-                failures[profile]=if(e is UsageLimitException)e.evidence.name else e.javaClass.simpleName
+                failures[profile]=RegistrationErrors.profileReason(e)
             }
         }
         selected=selected?:fallback
         check(prefs.edit().putString("issuer_profile_check",failures.entries.joinToString(";"){it.key.name+":"+it.value}).commit())
-        if(selected==null)error(if(missingLimit)"Brak wymaganego pola w atestacji emitenta"
-            else "Telefon niezgodny z zasadami bezpieczeństwa emitenta")
+        if(selected==null)throw RegistrationErrors.profileFailure(failures)
         // The profile can change only before initial wallet activation. Existing wallets are never
         // switched to a different profile or have their coins/aliases regenerated.
-        check(prefs.edit().putString("profile",selected.name).putString("cert",enc(encode(cert)))
-            .putString("initial_trust",enc(trust)).commit())
-        requireNotNull(open())
+        registrationStep(RegistrationStep.STORAGE) {
+            check(prefs.edit().putString("profile",selected.name).putString("cert",enc(encode(cert)))
+                .putString("initial_trust",enc(trust)).commit())
+            requireNotNull(open())
+        }
     }
 
     internal fun pendingMint():Pair<String,ByteArray>? {

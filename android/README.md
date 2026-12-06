@@ -160,3 +160,8 @@ This supersedes the earlier runtime-exhaustion onboarding flow. The compatibilit
 ## Hardware-first tag 405 fallback (current policy; supersedes conflicting earlier onboarding notes)
 
 The key itself must remain StrongBox or TEE backed. A single explicit integer usageCountLimit [405] = 1 in hardwareEnforced is preferred; softwareEnforced is accepted as an experimental fallback. Missing, malformed, duplicate (including across lists), or wrong values fail. All other pinned attestation and model checks remain required. Initial selection ranks StrongBox hardware, TEE hardware, StrongBox software, TEE software. The screen marks software enforcement amber and allows continuation. Existing wallets retain their selected profile, and every actual coin key is revalidated. Software enforcement does not establish hardware rollback protection or offline double-spend prevention. OTC-TEST demonstration only; test execution and device qualification pending.
+
+
+## Issuer registration errors
+
+The registration/retry screen displays a concise Polish failure reason for the failed activation stage: identity, challenge, HTTP/network, issuer registration, certificate/trust verification, profile policy or local storage. For profile failures it reports only the StrongBox/TEE rejection reasons, not the initial Android declarations. A generic HTTP rejection is explicitly identified when the server does not provide details. No raw exception messages, response bodies or stacks are displayed for these errors. The hardware compatibility screen retains its original diagnostic list; retry does not bypass any attestation or policy checks.
