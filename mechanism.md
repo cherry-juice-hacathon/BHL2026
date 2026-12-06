@@ -330,7 +330,7 @@ TrustBody {
                                    // qualified: 1 = dopuszczenie administracyjne; nie dowód odporności na rollback
                                    // new_keys: 1 = także nowe klucze, 0 = wycofany, tylko historia
   revoked_cert_serials: array<bytes>     // certyfikaty pośrednie; pełne odwołanie, decyzja emitenta
-  revoked_models: array<{brand: string, model: string, profile: uint, usage_mode: uint}>  // odwołanie dokładnego wariantu; stary format bez usage_mode odwołuje oba
+  revoked_models: array<{brand: string, model: string, profile: uint, usage_mode: uint}>  // odwołanie dokładnego wariantu; usage_mode obowiązkowy
   revoked_wallets: array<bytes32>
   quarantined_coins: array<bytes32>
 }
@@ -486,7 +486,7 @@ fun generateCoinKey(alias: String, challenge: ByteArray, strongBox: Boolean): Ar
 }
 ```
 
-Kolejność wyboru przy aktywacji: StrongBox hardware → TEE hardware → StrongBox software → TEE software (położenie tagu 405, nie poziom klucza). Każdy profil musi niezależnie przejść pełną walidację i politykę emitenta. Reguła dopuszczenia jest identyfikowana przez cztery wartości: marka (710), model (717), profil (TEE/StrongBox) i położenie [405] (hardwareEnforced/softwareEnforced). Jedno dopuszczenie nie obejmuje pozostałych kombinacji. Panel administratora przyjmuje dokładnie ten wariant i jeden checkbox dopuszczenia; odznaczenie lub archiwizacja blokuje nowe klucze, zachowując historię. Odwołanie wariantu obejmuje także jego historię. Stare grupowe wpisy i uprawnienia są zachowane jako domyślne reguły obu trybów, które administrator może zawęzić osobno. Nowy klient odczytuje także poprzedni format podpisanego pakietu zaufania; nowe rekordy wymagają aktualizacji starszych klientów. Aktywowany portfel zachowuje profil; każdy nowy klucz jest ponownie weryfikowany. Klucz monety służy **wyłącznie** do podpisu wydania, wykupu lub odświeżenia — nigdy do handshake, ACK, testu posiadania ani logowania.
+Kolejność wyboru przy aktywacji: StrongBox hardware → TEE hardware → StrongBox software → TEE software (położenie tagu 405, nie poziom klucza). Każdy profil musi niezależnie przejść pełną walidację i politykę emitenta. Reguła dopuszczenia jest identyfikowana przez cztery wartości: marka (710), model (717), profil (TEE/StrongBox) i położenie [405] (hardwareEnforced/softwareEnforced). Jedno dopuszczenie nie obejmuje pozostałych kombinacji. Panel administratora przyjmuje dokładnie ten wariant i jeden checkbox dopuszczenia; odznaczenie lub archiwizacja blokuje nowe klucze, zachowując historię. Odwołanie wariantu obejmuje także jego historię. Nie ma dziedziczenia grupowych dopuszczeń ani domyślnego trybu 405. Poprzedni format reguł i odwołań jest odrzucany. Wymagana jest aktualizacja obu stron oraz nowa baza testowa albo jawna, zweryfikowana migracja poza aplikacją. System nie czyści danych automatycznie. Aktywowany portfel zachowuje profil; każdy nowy klucz jest ponownie weryfikowany. Klucz monety służy **wyłącznie** do podpisu wydania, wykupu lub odświeżenia — nigdy do handshake, ACK, testu posiadania ani logowania.
 
 **Klucz portfela** (`wallet_spki`) to zwykły klucz Keystore bez limitu użyć, generowany raz przy rejestracji. Uwierzytelnia oferty, powiązania kluczy monet z portfelem (`KeyBinding`), ACK, wznowienia i raporty rozliczeniowe.
 
