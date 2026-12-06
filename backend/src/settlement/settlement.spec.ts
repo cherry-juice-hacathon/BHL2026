@@ -175,8 +175,50 @@ test('web admin password, session, CSRF and audited controls',async()=>{
   expect((await action({action:'revoke',kind:'wallet',wallet:f.wid.toString('hex')})).status).toBe(200);
   expect(db.get('SELECT revoked FROM wallets WHERE id=?',f.wid.toString('hex')).revoked).toBe(1);
   expect(db.get("SELECT COUNT(*) AS n FROM outbox WHERE kind='ADMIN_ACTION'").n).toBe(3);
+  const fresh={brand:'samsung',model:'SM-S911B',profile:1};
+  expect((await action({action:'model_save',...fresh,qualified:true,enabled:true},'invalid')).status).toBe(403);
+  expect((await action({action:'model_save',...fresh,qualified:true,enabled:true})).status).toBe(200);
+  const added=f.issuer.models().find(m=>m.brand===fresh.brand&&m.model===fresh.model&&m.profile===fresh.profile)!;
+  expect(added.qualified).toBe(true);expect(f.issuer.newKeys(added)).toBe(true);
+  const listed=await fetch(url+'/admin/api/data/models',{headers:{cookie:sessionCookie}});expect((await listed.json()).some((m:any)=>m.brand==='samsung'&&m.newKeys)).toBe(true);
+  expect((await action({action:'model_archive',...fresh})).status).toBe(200);
+  const archived=f.issuer.models().find(m=>m.brand===fresh.brand)!;expect(f.issuer.modelArchived(archived)).toBe(true);expect(f.issuer.newKeys(archived)).toBe(false);expect(archived.qualified).toBe(true);
+  expect((await action({action:'model_save',...fresh,qualified:false,enabled:true})).status).toBe(400);
+  expect((await action({action:'model_save',...fresh,qualified:true,enabled:true})).status).toBe(200);
+  const restored=f.issuer.models().find(m=>m.brand===fresh.brand)!;expect(f.issuer.modelArchived(restored)).toBe(false);expect(f.issuer.newKeys(restored)).toBe(true);
+  const reopened=new Issuer(f.issuer.cfg,db);expect(reopened.models().some(m=>m.brand===fresh.brand)).toBe(true);
+  expect((await action({action:'revoke',kind:'model',...fresh})).status).toBe(200);
+  expect((await action({action:'model_save',...fresh,qualified:true,enabled:true})).status).toBe(400);
+  const wallet=f.wid.toString('hex'),coin=f.cid.toString('hex');
+  expect((await action({action:'wallet_budget',wallet,budget:'0'})).status).toBe(200);expect(f.issuer.walletBudget(wallet)).toBe(0n);
+  expect((await action({action:'wallet_budget',wallet,budget:null})).status).toBe(200);expect(f.issuer.walletBudget(wallet)).toBe(10000n);
+  expect((await action({action:'note',kind:'coins',ref:coin,note:'Investigate'})).status).toBe(200);
+  expect(db.get('SELECT note FROM admin_notes WHERE kind=? AND ref=?','coins',coin).note).toBe('Investigate');
+  expect((await action({action:'note',kind:'coins',ref:coin,note:''})).status).toBe(200);
+  expect(db.get('SELECT note FROM admin_notes WHERE kind=? AND ref=?','coins',coin)).toBeUndefined();
+  expect((await action({action:'quarantine',coin})).status).toBe(200);expect(db.get('SELECT reason FROM quarantine WHERE coin=?',coin).reason).toBe('manual admin quarantine');
+  const activeChallenge='ab'.repeat(32),expiredChallenge='cd'.repeat(32);
+  db.run('INSERT INTO registration(challenge,spki,name,expires) VALUES(?,?,?,?)',activeChallenge,Buffer.alloc(1),'test',Math.floor(Date.now()/1000)+3600);
+  db.run('INSERT INTO registration(challenge,spki,name,expires) VALUES(?,?,?,?)',expiredChallenge,Buffer.alloc(1),'test',0);
+  expect((await action({action:'registration_delete',challenge:activeChallenge})).status).toBe(400);
+  expect((await action({action:'registration_delete',challenge:expiredChallenge})).status).toBe(200);
   const data=await fetch(url+'/admin/api/data/summary',{headers:{cookie:sessionCookie}});expect(data.status).toBe(200);expect((await data.json()).issuancePaused).toBe(true);
   expect((await fetch(url+'/admin/api/logout',{method:'POST',headers:{cookie:sessionCookie,'x-csrf-token':csrf}})).status).toBe(200);
   expect((await fetch(url+'/admin/api/data/summary',{headers:{cookie:sessionCookie}})).status).toBe(401);
+ }finally{await app.close();}
+},30000);
+
+
+test('demo reset requires opt-in, authenticated session, CSRF, explicit phrase and current password; wipes data and preserves monotonic trust',async()=>{
+ const f=fixture();f.issuer.cfg.adminPassword='separate-test-password-123';const cfg=f.issuer.cfg;
+ const module=await Test.createTestingModule({controllers:[AdminWebController],providers:[{provide:Issuer,useValue:f.issuer}]}).compile();const app=module.createNestApplication({bodyParser:false,logger:false});app.use(json({type:'application/json',limit:'16kb'}));
+ try{await app.listen(0,'127.0.0.1');const url=await app.getUrl();const login=await fetch(url+'/admin/api/login',{method:'POST',headers:{'content-type':'application/json','x-unplugpay-admin':'1'},body:JSON.stringify({password:cfg.adminPassword})});const cookie=login.headers.get('set-cookie')!.split(';')[0],csrf=(await login.json()).csrf;const body={confirmation:'RESETUJ SYSTEM',password:cfg.adminPassword};
+ const reset=(data:unknown=body,token=csrf,session=cookie)=>fetch(url+'/admin/api/reset',{method:'POST',headers:{cookie:session,'content-type':'application/json','x-csrf-token':token},body:JSON.stringify(data)});
+ expect((await reset()).status).toBe(403);cfg.allowDemoReset=true;expect((await reset(body,csrf,'')).status).toBe(401);expect((await reset(body,'wrong')).status).toBe(403);expect((await reset({...body,confirmation:'wrong'})).status).toBe(400);expect((await reset({...body,password:'wrong'})).status).toBe(401);
+ expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBeGreaterThan(0);
+ const previous=db.get('SELECT MAX(version) AS n FROM trust').n,meta=db.all('SELECT * FROM meta ORDER BY k');
+ const res=await reset();expect(res.status).toBe(200);expect((await res.json()).trustVersion).toBe(previous+1);
+ for(const row of db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")){if(['meta','trust','outbox','policies'].includes(row.name))continue;expect(db.get('SELECT COUNT(*) AS n FROM '+row.name).n).toBe(0);}
+ expect(db.all('SELECT * FROM meta ORDER BY k')).toEqual(meta);expect(db.get('SELECT COUNT(*) AS n FROM trust').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM outbox').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM policies').n).toBe(1);expect(f.issuer.models()).toEqual(cfg.attestation.models);expect(f.issuer.issuancePaused()).toBe(false);expect(db.get('SELECT COUNT(*) AS n FROM nodes').n).toBe(0);
  }finally{await app.close();}
 },30000);

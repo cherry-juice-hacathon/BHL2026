@@ -42,6 +42,14 @@ On the issuer registration screen, show a concise red reason for activation fail
 
 The web console uses the implemented mobile palette (#14234B, #354EDB, #F1F4FA, #121B32, #087D61, #A35B10), system sans serif and rounded panels/buttons. Responsive navigation, overview metrics and data tables, password-only authentication, explicit confirmation before administrative mutations. Amounts use OTC test units and ledger views distinguish known state from unknown offline transfers.
 
+
+### Managed device and ledger controls
+
+Device list supports adding exact attested identifiers, editing admission flags, archiving/restoring and irrevocable revocation. Use existing rounded form/dialog controls. Wallet caps, notes, manual quarantine and expired registration cleanup are administrative actions; signed financial data and historical trust remain read-only.
+
+
+- PoC danger zone at the bottom of each admin page: red Resetuj system button, confirmation modal, exact typed phrase and current password. Hide unless enabled in server config.
+
 ### First-run landing (PR #28)
 
 Dedicated gradient welcome screen with a compact brand header, original two-phone vector illustration, prominent offline-payment headline, and a rounded light activation sheet containing a flat green CTA. Native scalable text and scrollable content; no simulated financial data or claims of hardware qualification. The existing hardware check follows the CTA unchanged.

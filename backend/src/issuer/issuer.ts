@@ -3,13 +3,16 @@ import {coinId,domain,id,names,nonce,pub,sha,sign,verify,walletId} from '../prot
 import {validate} from '../protocol/schema';
 import {Config} from './config';
 import {LedgerDb} from './db';
-import {attest,Hardware} from './attestation';
+import {attest,Hardware,ModelRule} from './attestation';
 export const bytes=(x:Uint8Array)=>Buffer.from(x);
 export const now=()=>Math.floor(Date.now()/1000);
 export class Issuer{
  constructor(readonly cfg:Config,readonly db:LedgerDb){db.tx(()=>{if(!db.get('SELECT version FROM trust LIMIT 1'))this.publishTrust();});}
  get network(){return this.cfg.network;}
- newKeys(m:{brand:string;model:string;profile:number;newKeys:boolean}){return !this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&!this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&(m.newKeys||!!this.db.get('SELECT 1 FROM enabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile));}
+ models():ModelRule[]{const rules=new Map(this.cfg.attestation.models.map(m=>[JSON.stringify([m.brand,m.model,m.profile]),m]));for(const row of this.db.all('SELECT * FROM managed_models')){const key=JSON.stringify([row.brand,row.model,row.profile]);const base=rules.get(key);rules.set(key,{brand:row.brand,model:row.model,profile:row.profile,qualified:!!row.qualified||!!base?.qualified,newKeys:!!row.new_keys&&!row.archived});}return [...rules.values()];}
+ modelArchived(m:Pick<ModelRule,'brand'|'model'|'profile'>){return !!this.db.get('SELECT 1 FROM managed_models WHERE brand=? AND model=? AND profile=? AND archived=1',m.brand,m.model,m.profile);}
+ walletBudget(wallet:string){const cap=this.issuanceBudget(),v=this.db.get('SELECT budget FROM wallet_limits WHERE wallet=?',wallet)?.budget;return v===undefined||BigInt(v)>cap?cap:BigInt(v);}
+ newKeys(m:{brand:string;model:string;profile:number;newKeys:boolean}){return !this.modelArchived(m)&&!this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&!this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&(m.newKeys||!!this.db.get('SELECT 1 FROM enabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile));}
  issuancePaused(){return this.db.get("SELECT v FROM admin_settings WHERE k='issuance_paused'")?.v==='1';}
  issuanceBudget(){const v=this.db.get("SELECT v FROM admin_settings WHERE k='issuance_budget'")?.v;return v===undefined||BigInt(v)>this.cfg.issueBudget?this.cfg.issueBudget:BigInt(v);}
  signed(name:string,body:Cbor){return rec(body,sign(this.cfg.key,domain(name,body)));}
@@ -20,11 +23,29 @@ export class Issuer{
  registered(cert:Cbor,active=true){const w=this.walletCert(cert),row=this.db.get('SELECT * FROM wallets WHERE id=?',w);check(row&&bytes(row.cert).equals(encode(cert))&&(!active||!row.revoked),'Wallet not active');return w;}
  trust(){return bytes(this.db.get('SELECT package FROM trust ORDER BY version DESC LIMIT 1').package);}
  policy(){const p=this.cfg.policy,h=id(names.policy,p),k=h.toString('hex');const old=this.db.get('SELECT body FROM policies WHERE id=?',k);if(old)return decode(bytes(old.body));const signed=rec(p,sign(this.cfg.key,domain('OTC/POLICY-SIGN/v1',h)));this.db.run('INSERT INTO policies VALUES(?,?)',k,encode(signed));return signed;}
- publishTrust(){
- const version=(this.db.get('SELECT MAX(version) AS v FROM trust').v??0)+1;
+ /** Demo only: keep trust version monotonic so old clients cannot roll back their trust cache. */
+ resetDemo(){
+  check(this.cfg.allowDemoReset===true,'Demo reset disabled');
+  const tables=['wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','managed_models','admin_notes','wallet_limits','enabled_models','admin_settings','disabled_models','revoked_models','revoked_serials','outbox','chunks','reports','issuance'] as const;
+  this.db.sql.exec('PRAGMA secure_delete=ON');
+  const version=this.db.tx(()=>{
+   const actual=this.db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'meta'").map(x=>x.name).sort();
+   check(JSON.stringify(actual)===JSON.stringify([...tables].sort()),'Reset table manifest mismatch');
+   const previous=this.db.get('SELECT MAX(version) AS v FROM trust').v??0;
+   for(const table of tables)this.db.run('DELETE FROM '+table);
+   this.db.run("DELETE FROM sqlite_sequence WHERE name='outbox'");
+   this.publishTrust(previous+1);
+   return previous+1;
+  });
+  // The committed reset remains successful even if a checkpoint cannot truncate the WAL.
+  let walTruncated=false;try{walTruncated=Number(this.db.get('PRAGMA wal_checkpoint(TRUNCATE)').busy)===0;}catch{/* storage cleanup is best effort */}
+  return {ok:true,trustVersion:version,walTruncated};
+ }
+ publishTrust(nextVersion?:number){
+ const version=nextVersion??((this.db.get('SELECT MAX(version) AS v FROM trust').v??0)+1);
  const sorted=(a:Cbor[])=>a.sort((x,y)=>Buffer.compare(encode(x),encode(y)));
  const grouped=new Map<string,{brand:string;model:string;profiles:bigint[];newKeys:boolean}>();
- for(const m of this.cfg.attestation.models){if(!m.qualified&&!this.cfg.attestation.allowExperimental)continue;const newKeys=this.newKeys(m);const k=JSON.stringify([m.brand,m.model,newKeys]);const g=grouped.get(k)??{brand:m.brand,model:m.model,profiles:[],newKeys};g.profiles.push(BigInt(m.profile));grouped.set(k,g);}
+ for(const m of this.models()){if(!m.qualified&&!this.cfg.attestation.allowExperimental)continue;const newKeys=this.newKeys(m);const k=JSON.stringify([m.brand,m.model,newKeys]);const g=grouped.get(k)??{brand:m.brand,model:m.model,profiles:[],newKeys};g.profiles.push(BigInt(m.profile));grouped.set(k,g);}
  const rules=sorted([...grouped.values()].map(m=>rec(m.brand,m.model,sorted(m.profiles),m.newKeys?1n:0n)));
  const body=rec(BigInt(version),this.network,BigInt(now()),[this.cfg.spki],sorted(this.cfg.attestation.roots),this.policy(),rules,
  sorted(this.db.all('SELECT serial FROM revoked_serials').map(x=>Buffer.from(x.serial,'hex'))),
@@ -51,7 +72,7 @@ export class Issuer{
  const cert=dict(at(bundle,6)).get(wid)!;check(this.walletCert(cert)===wid);
  check(bin(at(b,1)).equals(this.network)&&bin(at(b,2),1,512).equals(spki)&&hex(at(b,3))===pid&&hex(at(b,4))===wid&&eq(at(b,5),at(proof,2)));
  verify(bin(at(cert,2),1,512),domain('OTC/BIND/v1',b),bin(at(binding,1),8,72));
- const h=attest(proof,dict(at(bundle,4)),challenge??bin(at(proof,2)),{...this.cfg.attestation,models:this.cfg.attestation.models.map(m=>({...m,newKeys:this.newKeys(m)}))},fresh);
+ const h=attest(proof,dict(at(bundle,4)),challenge??bin(at(proof,2)),{...this.cfg.attestation,models:this.models().map(m=>({...m,newKeys:this.newKeys(m)}))},fresh);
  if(fresh){check(arr(at(proof,1)).length<=Number(uint(at(this.cfg.policy,6))));check(this.permitted(h)&&!this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile));}return h;
  }
  permitted(h:Hardware){return !this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile)&&!h.serials.some(s=>this.db.get('SELECT 1 FROM revoked_serials WHERE serial=?',s));}
@@ -73,7 +94,7 @@ export class Issuer{
  this.registered(cert);check(!this.issuancePaused(),'Issuance paused');check(req.expires>=now()&&a<=uint(at(this.cfg.policy,1)));check(uint(at(out,0))===a&&hex(at(out,3))===w);
  const fragment=decode(bin(fragmentRaw,1,1048576));validate('bundle',fragment);check(dict(at(fragment,0)).size===0&&dict(at(fragment,1)).size===0&&dict(at(fragment,2)).size===0);
  const hardware=this.output(out,fragment,true,bin(challenge));const total=BigInt(this.db.get('SELECT total FROM issuance WHERE wallet=?',w)?.total??'0');
- check(total+a<=this.issuanceBudget(),'Demo cumulative issuance budget');
+ check(total+a<=this.walletBudget(w),'Demo cumulative issuance budget');
  const held=this.db.all('SELECT c.amount FROM coins c LEFT JOIN spends s ON c.id=s.coin WHERE c.wallet=? AND s.coin IS NULL',w).reduce((n,x)=>n+BigInt(x.amount),0n);check(held+a<=uint(at(this.cfg.policy,3)));
  const m=this.createMint(out,fragment,hardware);const result=rec(m.coin,m.bundle);
  this.db.run('INSERT INTO issuance(wallet,total) VALUES(?,?) ON CONFLICT(wallet) DO UPDATE SET total=excluded.total',w,(total+a).toString());
