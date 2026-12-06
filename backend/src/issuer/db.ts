@@ -25,6 +25,8 @@ export class LedgerDb{
  CREATE TABLE IF NOT EXISTS policies(id TEXT PRIMARY KEY,body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS trust(version INTEGER PRIMARY KEY,package BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS model_variants(brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL CHECK(profile IN (1,2)),usage TEXT NOT NULL CHECK(usage IN ('hardware','software')),qualified INTEGER NOT NULL,new_keys INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,revoked INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(brand,model,profile,usage));
+ CREATE TABLE IF NOT EXISTS registration_attempts(id INTEGER PRIMARY KEY AUTOINCREMENT,created INTEGER NOT NULL,stage TEXT NOT NULL,result TEXT NOT NULL,reason TEXT NOT NULL,wallet TEXT,challenge TEXT,brand TEXT,model TEXT,profile INTEGER,usage TEXT,source TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS registration_diagnostics(challenge TEXT NOT NULL,profile INTEGER NOT NULL,PRIMARY KEY(challenge,profile));
  CREATE TABLE IF NOT EXISTS variant_registrations(wallet TEXT NOT NULL REFERENCES wallets(id),brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL CHECK(profile IN (1,2)),usage TEXT NOT NULL CHECK(usage IN ('hardware','software')),PRIMARY KEY(brand,model,profile,usage,wallet));
  CREATE TABLE IF NOT EXISTS admin_notes(kind TEXT NOT NULL,ref TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(kind,ref));
  CREATE TABLE IF NOT EXISTS wallet_limits(wallet TEXT PRIMARY KEY,budget TEXT NOT NULL);
