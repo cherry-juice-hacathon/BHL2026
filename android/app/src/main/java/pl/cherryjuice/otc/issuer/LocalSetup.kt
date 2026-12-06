@@ -72,17 +72,9 @@ class LocalSetup(context:Context) {
             require(response.values.keys==setOf(uint(0)))
             response[0].bytesValue().also { require(it.size==32) }
         }
-        val sig=registrationStep(RegistrationStep.IDENTITY){keys.sign(alias,ProtocolIds.registrationMessage(challenge,spki))}
-        val registered=registrationStep(RegistrationStep.REGISTER) {
-            decode(client.register(record(b(c.networkId),b(spki),Cbor.Text(c.pseudonym),b(challenge),bytes(sig)))).also {
-                require(it.values.keys==setOf(uint(0),uint(1)))
-            }
-        }
-        val (cert,trust,verified)=registrationStep(RegistrationStep.TRUST) {
-            val cert=registered[0].dict();val trust=registered[1].bytesValue().copy()
-            require(WalletCertificates.verify(cert,c.networkId,c.issuerSpki)==ProtocolIds.walletId(spki))
-            require(cert[2].bytesValue()==spki && cert[4].textValue()==c.pseudonym)
-            Triple(cert,trust,TrustVerifier(c.issuerConfig()).verify(trust))
+        // Obtain and verify trust before asking the issuer to create a wallet.
+        val verified=registrationStep(RegistrationStep.TRUST) {
+            TrustVerifier(c.issuerConfig()).verify(IssuerSync.unwrapTrust(client.trust(record())))
         }
         // The local check is provisional. Final selection must pass the actual issuer policy,
         // pinned roots, model permission, verified boot, patch floor and current revocations.
@@ -91,35 +83,58 @@ class LocalSetup(context:Context) {
         }
         val manager=KeystoreManager(app,AttestationVerifier(verified.snapshot.attestationPolicy))
         val failures=linkedMapOf<HardwareProfile,String>()
-        var selected:HardwareProfile?=null
-        var fallback:HardwareProfile?=null
+        var selected:pl.cherryjuice.otc.crypto.CoinKey?=null
+        var fallback:pl.cherryjuice.otc.crypto.CoinKey?=null
         for(profile in listOf(HardwareProfile.STRONGBOX,HardwareProfile.TEE)) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             try {
-                val disposable=manager.generateCoinKey(ProtocolIds.nonce().copy(),profile)
-                // Never published, funded or signed with.
+                val disposable=manager.generateCoinKey(challenge.copy(),profile)
+                // Disposable public attestation only; never funded or signed with.
                 KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(disposable.alias) }
                 if(!checkLocal(profile)) {
                     failures[profile]="Lokalna kontrola klucza nie powiodła się."
                     continue
                 }
                 if(disposable.attestation.usageLimit==UsageLimitEvidence.ATTESTED) {
-                    selected=profile
+                    selected=disposable
                     break
                 }
-                if(fallback==null)fallback=profile
+                if(fallback==null)fallback=disposable
             } catch(e:Exception) {
                 if(e is java.util.concurrent.CancellationException)throw e
                 failures[profile]=RegistrationErrors.profileReason(e)
             }
         }
-        selected=selected?:fallback
+        val candidate=selected?:fallback
         check(prefs.edit().putString("issuer_profile_check",failures.entries.joinToString(";"){it.key.name+":"+it.value}).commit())
-        if(selected==null)throw RegistrationErrors.profileFailure(failures)
+        if(candidate==null)throw RegistrationErrors.profileFailure(failures)
+        val profile=candidate.attestation.identity.profile
+        val evidence=record(bytes(candidate.proof.spki),Cbor.Arr(candidate.proof.chainDer.map { bytes(it) }))
+        val body=record(b(c.networkId),b(spki),Cbor.Text(c.pseudonym),b(challenge),evidence)
+        val sig=registrationStep(RegistrationStep.IDENTITY) {
+            keys.sign(alias,CborCodec.encode(Cbor.Arr(listOf(Cbor.Text("OTC/REGISTER-ATTESTED/v1"),body))))
+        }
+        val registered=registrationStep(RegistrationStep.REGISTER) {
+            decode(client.register(record(body,bytes(sig)))).also {
+                require(it.values.keys==setOf(uint(0),uint(1)))
+            }
+        }
+        val (cert,trust)=registrationStep(RegistrationStep.TRUST) {
+            val cert=registered[0].dict();val trust=registered[1].bytesValue().copy()
+            require(WalletCertificates.verify(cert,c.networkId,c.issuerSpki)==ProtocolIds.walletId(spki))
+            require(cert[2].bytesValue()==spki && cert[4].textValue()==c.pseudonym)
+            val latest=TrustVerifier(c.issuerConfig()).verify(trust)
+            require(latest.snapshot.version>=verified.snapshot.version)
+            require(latest.snapshot.attestationPolicy.permits(candidate.attestation.identity,pl.cherryjuice.otc.attestation.ProofAge.NEW_KEY)) {
+                "Model/profile no longer eligible"
+            }
+            require(ProtocolIds.walletId(spki) !in latest.snapshot.revokedWallets)
+            cert to trust
+        }
         // The profile can change only before initial wallet activation. Existing wallets are never
         // switched to a different profile or have their coins/aliases regenerated.
         registrationStep(RegistrationStep.STORAGE) {
-            check(prefs.edit().putString("profile",selected.name).putString("cert",enc(encode(cert)))
+            check(prefs.edit().putString("profile",profile.name).putString("cert",enc(encode(cert)))
                 .putString("initial_trust",enc(trust)).commit())
             requireNotNull(open())
         }

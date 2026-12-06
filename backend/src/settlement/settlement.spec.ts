@@ -34,10 +34,24 @@ function fixture(softwareLimit=false,limit:number|null=1,duplicate=false){
  openssl('x509','-in','root.pem','-outform','DER','-out','root.der');const root=readFileSync(join(dir,'root.der'));
  const cfg:Config={network,key:issuerKey.privateKey,spki:pin,database:join(dir,'ledger.sqlite'),adminToken:'mock-only-token-not-for-production',issueBudget:50000n,
  policy:rec(1n,20000n,8n,50000n,262144n,128n,8n,604800n,65536n,86400n),
- attestation:{roots:[root],models:[{brand:'fixture',model:'mock',profile:1,newKeys:true,qualified:false}],minPatch:202601,allowExperimental:true,skewSeconds:0,mock:true}};
+ attestation:{roots:[root],models:[{brand:'fixture',model:'mock',profile:1,newKeys:true,qualified:true},{brand:'Xiaomi',model:'24129PN74G',profile:1,newKeys:false,qualified:false}],minPatch:202601,allowExperimental:false,skewSeconds:0,mock:true}};
  db=new LedgerDb(cfg);const issuer=new Issuer(cfg,db),settlement=new Settlement(issuer),wallet=kp(),wp=spki(wallet.publicKey),wid=walletId(wp);
+ // Registration uses its own valid disposable attestation, independent of mint tag-405 tests.
+ let registrationSerial=100;
+ function registrationRequest(owner:ReturnType<typeof kp>,name:string,ch:Buffer,brand='fixture',model='mock',proofChallenge=ch){
+  const p=spki(owner.publicKey),probe=kp(),probeSpki=spki(probe.publicKey);
+  writeFileSync(join(dir,'probe.key'),probe.privateKey.export({format:'pem',type:'pkcs8'}));
+  openssl('req','-new','-key','probe.key','-out','probe.csr','-subj','/CN=MOCK registration probe');
+  const boot=seq(oct(Buffer.alloc(32)),Buffer.from([1,1,255]),enum0,oct(Buffer.alloc(32)));
+  const hw=seq(tag(1,set(2)),tag(2,integer(3)),tag(3,integer(256)),tag(5,set(4)),tag(10,integer(1)),tag(405,integer(1)),tag(702,integer(0)),tag(704,boot),tag(706,integer(202601)),tag(710,oct(Buffer.from(brand))),tag(717,oct(Buffer.from(model))));
+  const description=seq(integer(300),enum1,integer(300),enum1,oct(proofChallenge),oct(Buffer.alloc(0)),seq(),hw);
+  writeFileSync(join(dir,'probe.cnf'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n1.3.6.1.4.1.11129.2.1.17=DER:'+description.toString('hex')+'\n');
+  openssl('x509','-req','-in','probe.csr','-CA','root.pem','-CAkey','root.key','-set_serial',String(++registrationSerial),'-days','2','-extfile','probe.cnf','-outform','DER','-out','probe.der');
+  const body=rec(network,p,name,ch,rec(probeSpki,[readFileSync(join(dir,'probe.der')),root]));
+  return rec(body,sign(owner.privateKey,domain('OTC/REGISTER-ATTESTED/v1',body)));
+ }
  const reg=issuer.registrationChallenge(rec(network,wp,'mock wallet'));const c=bin(at(reg,0));
- const response=issuer.register(rec(network,wp,'mock wallet',c,sign(wallet.privateKey,domain('OTC/REGISTER/v1',c,wp))));
+ const response=issuer.register(registrationRequest(wallet,'mock wallet',c));
  const cert=at(response,0),request=nonce(),amount=10000n;
  const cb=rec(network,wid,request,amount),challenge=bin(at(issuer.mintChallenge(rec(cb,sign(wallet.privateKey,domain('OTC/MINT-CHALLENGE/v1',cb)),cert)),1));
  const coin=kp(),cp=spki(coin.publicKey);
@@ -74,7 +88,7 @@ function fixture(softwareLimit=false,limit:number|null=1,duplicate=false){
  }
  function conflictingTx(){
   const receiver=kp(),rp=spki(receiver.publicKey),rwid=walletId(rp),rc=bin(at(issuer.registrationChallenge(rec(network,rp,'mock receiver')),0));
-  const rcert=at(issuer.register(rec(network,rp,'mock receiver',rc,sign(receiver.privateKey,domain('OTC/REGISTER/v1',rc,rp)))),0);
+  const rcert=at(issuer.register(registrationRequest(receiver,'mock receiver',rc)),0);
   const m=fields(bundle,8).map(dict),policy=id(names.policy,cfg.policy),ids:Buffer[]=[];
   m[6].set(rwid.toString('hex'),rcert);
   for(let i=0;i<2;i++){
@@ -85,7 +99,7 @@ function fixture(softwareLimit=false,limit:number|null=1,duplicate=false){
   }
   return {graph:rec(...m.map(table)),ids};
  }
- return {issuer,settlement,redeem,report,cid,wid,pin,cert,network,refresh,conflictingTx,mintRequest,minted,request,wallet,amount};
+ return {issuer,settlement,redeem,report,cid,wid,pin,cert,network,refresh,conflictingTx,mintRequest,minted,request,wallet,amount,registrationRequest};
 
 }
 test('isolated MOCK: two valid spends in one report block both, quarantine and revoke',()=>{
@@ -132,8 +146,13 @@ test('HTTP returns real CBOR and admin rejects unauthenticated access',async()=>
   const wallet=kp(),pk=spki(wallet.publicKey);const res=await fetch(url+'/v1/wallet/challenge',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(rec(f.network,pk,'HTTP mock')))});
   expect(res.status).toBe(201);expect(res.headers.get('content-type')).toContain('application/cbor');
   const challenge=bin(at(decode(Buffer.from(await res.arrayBuffer())),0));
-  const registered=await fetch(url+'/v1/wallet/register',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(rec(f.network,pk,'HTTP mock',challenge,sign(wallet.privateKey,domain('OTC/REGISTER/v1',challenge,pk)))))});
+  const registered=await fetch(url+'/v1/wallet/register',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(f.registrationRequest(wallet,'HTTP mock',challenge)))});
   expect(registered.status).toBe(201);const reply=decode(Buffer.from(await registered.arrayBuffer()));expect(f.issuer.walletCert(at(reply,0))).toBe(walletId(pk).toString('hex'));
+  const bad=kp(),badPk=spki(bad.publicKey),badName='Xiaomi denied';
+  const bc=bin(at(f.issuer.registrationChallenge(rec(f.network,badPk,badName)),0));
+  const denied=await fetch(url+'/v1/wallet/register',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(f.registrationRequest(bad,badName,bc,'Xiaomi','24129PN74G')))});
+  expect(denied.status).toBe(400);expect((await denied.json()).code).toBe('MODEL_NOT_QUALIFIED');
+  expect(db.get('SELECT * FROM wallets WHERE id=?',walletId(badPk).toString('hex'))).toBeUndefined();
   expect((await fetch(url+'/v1/admin/summary')).status).toBe(401);
   const summary=await fetch(url+'/v1/admin/summary',{headers:{authorization:'Bearer '+f.issuer.cfg.adminToken}});expect(summary.status).toBe(200);expect((await summary.json()).mode).toBe('MOCK');
  }finally{await app.close();}
@@ -236,4 +255,36 @@ test('demo reset requires opt-in, authenticated session, CSRF, explicit phrase a
  expect(()=>f.issuer.mint(pending)).toThrow(ExpiredMintChallenge);
  expect(()=>new IssuerController(f.issuer).mint(encode(pending))).toThrow('Mint challenge expired');
  expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(1);
+},30000);
+
+test('qualified model registers and mints; replay does not add a wallet',()=>{
+ const f=fixture();
+ expect(db.get('SELECT COUNT(*) AS n FROM wallets').n).toBe(1);
+ expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(1);
+ const name='mock wallet',ch=bin(at(f.issuer.registrationChallenge(rec(f.network,spki(f.wallet.publicKey),name)),0));
+ const req=f.registrationRequest(f.wallet,name,ch);
+ expect(eq(at(f.issuer.register(req),0),f.cert)).toBe(true);
+ expect(eq(at(f.issuer.register(req),0),f.cert)).toBe(true);
+ expect(db.get('SELECT COUNT(*) AS n FROM wallets').n).toBe(1);
+},30000);
+
+test('registration rejects absent, unqualified, disabled, revoked and invalid challenge without creating wallets',()=>{
+ const f=fixture();
+ const reject=(code:string,brand:string,model:string,wrong=false)=>{
+  const w=kp(),p=spki(w.publicKey),name='policy test',ch=bin(at(f.issuer.registrationChallenge(rec(f.network,p,name)),0));
+  const req=f.registrationRequest(w,name,ch,brand,model,wrong?nonce():ch);
+  expect(()=>f.issuer.register(req)).toThrow(code);
+  expect(db.get('SELECT * FROM wallets WHERE id=?',walletId(p).toString('hex'))).toBeUndefined();
+  expect(db.get('SELECT used FROM registration WHERE challenge=?',ch.toString('hex')).used).toBe(0);
+ };
+ reject('MODEL_NOT_LISTED','unknown','unknown');
+ reject('MODEL_NOT_QUALIFIED','Xiaomi','24129PN74G');
+ reject('ATTESTATION_INVALID','fixture','mock',true);
+ db.run('INSERT INTO disabled_models VALUES(?,?,?)','fixture','mock',1);
+ reject('NEW_KEYS_DISABLED','fixture','mock');
+ db.run('INSERT INTO revoked_models VALUES(?,?,?)','fixture','mock',1);
+ reject('MODEL_REVOKED','fixture','mock');
+ const w=kp(),p=spki(w.publicKey),ch=bin(at(f.issuer.registrationChallenge(rec(f.network,p,'legacy')),0));
+ expect(()=>f.issuer.register(rec(f.network,p,'legacy',ch,sign(w.privateKey,domain('OTC/REGISTER/v1',ch,p))))).toThrow('ATTESTATION_REQUIRED');
+ expect(db.get('SELECT COUNT(*) AS n FROM wallets').n).toBe(1);
 },30000);

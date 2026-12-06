@@ -436,7 +436,8 @@ class WalletActivity:Activity() {
         if(!signed)text("Kwota zlecenia, nie potwierdzony wydatek.",13f,amber,card)
         return card
     }
-    private fun safeError(e:Throwable):String=e.message?.take(160)?.replace(Regex("[\\r\\n]")," ")?:e.javaClass.simpleName
+    private fun safeError(e:Throwable):String=if(e is pl.cherryjuice.otc.attestation.AttestationPolicyException)
+        e.reason.description else e.message?.take(160)?.replace(Regex("[\\r\\n]")," ")?:e.javaClass.simpleName
 
     private suspend fun render(message:String="") {
         val c=setup.config()

@@ -1,7 +1,8 @@
 import {Body,Controller,Header,Post,BadRequestException,GoneException,StreamableFile} from '@nestjs/common';
 import {Cbor,check,decode,encode} from '../protocol/cbor';
 import {Issuer,ExpiredMintChallenge} from './issuer';
-export function binary(body:unknown,fn:(v:Cbor)=>Cbor):StreamableFile{try{check(Buffer.isBuffer(body));return new StreamableFile(encode(fn(decode(body))),{type:'application/cbor'});}catch(e){if(e instanceof ExpiredMintChallenge)throw new GoneException('Mint challenge expired');throw new BadRequestException('Invalid or ineligible protocol request');}}
+import {IssuerAttestationError} from './attestation';
+export function binary(body:unknown,fn:(v:Cbor)=>Cbor):StreamableFile{try{check(Buffer.isBuffer(body));return new StreamableFile(encode(fn(decode(body))),{type:'application/cbor'});}catch(e){if(e instanceof IssuerAttestationError)throw new BadRequestException({statusCode:400,code:e.code,message:'Device attestation or model/profile policy rejected'});if(e instanceof ExpiredMintChallenge)throw new GoneException('Mint challenge expired');throw new BadRequestException('Invalid or ineligible protocol request');}}
 @Controller('v1')
 export class IssuerController{
  constructor(private readonly issuer:Issuer){}
