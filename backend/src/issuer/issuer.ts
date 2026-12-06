@@ -9,6 +9,9 @@ export const now=()=>Math.floor(Date.now()/1000);
 export class Issuer{
  constructor(readonly cfg:Config,readonly db:LedgerDb){db.tx(()=>{if(!db.get('SELECT version FROM trust LIMIT 1'))this.publishTrust();});}
  get network(){return this.cfg.network;}
+ newKeys(m:{brand:string;model:string;profile:number;newKeys:boolean}){return !this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&!this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&(m.newKeys||!!this.db.get('SELECT 1 FROM enabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile));}
+ issuancePaused(){return this.db.get("SELECT v FROM admin_settings WHERE k='issuance_paused'")?.v==='1';}
+ issuanceBudget(){const v=this.db.get("SELECT v FROM admin_settings WHERE k='issuance_budget'")?.v;return v===undefined?this.cfg.issueBudget:BigInt(v);}
  signed(name:string,body:Cbor){return rec(body,sign(this.cfg.key,domain(name,body)));}
  walletCert(cert:Cbor):string{
  validate('wallet',cert);check(bin(at(cert,1)).equals(this.network));const spki=bin(at(cert,2),1,512);
@@ -21,7 +24,7 @@ export class Issuer{
  const version=(this.db.get('SELECT MAX(version) AS v FROM trust').v??0)+1;
  const sorted=(a:Cbor[])=>a.sort((x,y)=>Buffer.compare(encode(x),encode(y)));
  const grouped=new Map<string,{brand:string;model:string;profiles:bigint[];newKeys:boolean}>();
- for(const m of this.cfg.attestation.models){if(!m.qualified&&!this.cfg.attestation.allowExperimental)continue;const newKeys=m.newKeys&&!this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile);const k=JSON.stringify([m.brand,m.model,newKeys]);const g=grouped.get(k)??{brand:m.brand,model:m.model,profiles:[],newKeys};g.profiles.push(BigInt(m.profile));grouped.set(k,g);}
+ for(const m of this.cfg.attestation.models){if(!m.qualified&&!this.cfg.attestation.allowExperimental)continue;const newKeys=this.newKeys(m);const k=JSON.stringify([m.brand,m.model,newKeys]);const g=grouped.get(k)??{brand:m.brand,model:m.model,profiles:[],newKeys};g.profiles.push(BigInt(m.profile));grouped.set(k,g);}
  const rules=sorted([...grouped.values()].map(m=>rec(m.brand,m.model,sorted(m.profiles),m.newKeys?1n:0n)));
  const body=rec(BigInt(version),this.network,BigInt(now()),[this.cfg.spki],sorted(this.cfg.attestation.roots),this.policy(),rules,
  sorted(this.db.all('SELECT serial FROM revoked_serials').map(x=>Buffer.from(x.serial,'hex'))),
@@ -48,7 +51,7 @@ export class Issuer{
  const cert=dict(at(bundle,6)).get(wid)!;check(this.walletCert(cert)===wid);
  check(bin(at(b,1)).equals(this.network)&&bin(at(b,2),1,512).equals(spki)&&hex(at(b,3))===pid&&hex(at(b,4))===wid&&eq(at(b,5),at(proof,2)));
  verify(bin(at(cert,2),1,512),domain('OTC/BIND/v1',b),bin(at(binding,1),8,72));
- const h=attest(proof,dict(at(bundle,4)),challenge??bin(at(proof,2)),this.cfg.attestation,fresh);
+ const h=attest(proof,dict(at(bundle,4)),challenge??bin(at(proof,2)),{...this.cfg.attestation,models:this.cfg.attestation.models.map(m=>({...m,newKeys:this.newKeys(m)}))},fresh);
  if(fresh){check(arr(at(proof,1)).length<=Number(uint(at(this.cfg.policy,6))));check(this.permitted(h)&&!this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile));}return h;
  }
  permitted(h:Hardware){return !this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile)&&!h.serials.some(s=>this.db.get('SELECT 1 FROM revoked_serials WHERE serial=?',s));}
@@ -67,10 +70,10 @@ export class Issuer{
  mint(v:Cbor){const [body,sig]=fields(v,2),[net,wallet,request,amount,challenge,out,fragmentRaw,cert]=fields(body,8);check(bin(net).equals(this.network));const rid=hex(request),a=uint(amount,true),w=hex(wallet),raw=encode(v);verify(bin(at(cert,2),1,512),domain('OTC/MINT-REQUEST/v1',body),bin(sig,8,72));
  return this.db.tx(()=>{check(this.registered(cert,false)===w);const req=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);check(req&&req.amount===a.toString()&&bytes(req.challenge).equals(bin(challenge)));
  if(req.result){check(bytes(req.body).equals(raw),'Different request with same ID');return decode(bytes(req.result));}
- this.registered(cert);check(req.expires>=now()&&a<=uint(at(this.cfg.policy,1)));check(uint(at(out,0))===a&&hex(at(out,3))===w);
+ this.registered(cert);check(!this.issuancePaused(),'Issuance paused');check(req.expires>=now()&&a<=uint(at(this.cfg.policy,1)));check(uint(at(out,0))===a&&hex(at(out,3))===w);
  const fragment=decode(bin(fragmentRaw,1,1048576));validate('bundle',fragment);check(dict(at(fragment,0)).size===0&&dict(at(fragment,1)).size===0&&dict(at(fragment,2)).size===0);
  const hardware=this.output(out,fragment,true,bin(challenge));const total=BigInt(this.db.get('SELECT total FROM issuance WHERE wallet=?',w)?.total??'0');
- check(total+a<=this.cfg.issueBudget,'Demo cumulative issuance budget');
+ check(total+a<=this.issuanceBudget(),'Demo cumulative issuance budget');
  const held=this.db.all('SELECT c.amount FROM coins c LEFT JOIN spends s ON c.id=s.coin WHERE c.wallet=? AND s.coin IS NULL',w).reduce((n,x)=>n+BigInt(x.amount),0n);check(held+a<=uint(at(this.cfg.policy,3)));
  const m=this.createMint(out,fragment,hardware);const result=rec(m.coin,m.bundle);
  this.db.run('INSERT INTO issuance(wallet,total) VALUES(?,?) ON CONFLICT(wallet) DO UPDATE SET total=excluded.total',w,(total+a).toString());

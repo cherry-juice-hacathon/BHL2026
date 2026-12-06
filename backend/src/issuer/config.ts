@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {AttestationConfig,ModelRule} from './attestation';
 import {Cbor,check,rec} from '../protocol/cbor';
 import {id,pub} from '../protocol/crypto';
-export interface Config {network:Buffer;key:KeyObject;spki:Buffer;database:string;attestation:AttestationConfig;policy:Cbor;adminToken:string;issueBudget:bigint;}
+export interface Config {network:Buffer;key:KeyObject;spki:Buffer;database:string;attestation:AttestationConfig;policy:Cbor;adminToken:string;issueBudget:bigint;adminPassword?:string;}
 export function loadConfig(env=process.env):Config{
  const required=(k:string)=>{const v=env[k];check(v,'Missing '+k);return v;};
  const h=required('OTC_NETWORK_ID');check(/^[0-9a-f]{64}$/i.test(h));const network=Buffer.from(h,'hex');
@@ -16,7 +16,9 @@ export function loadConfig(env=process.env):Config{
  check(new Set(models.map(m=>JSON.stringify([m.brand,m.model,m.profile]))).size===models.length);
  const minPatch=Number(required('OTC_MIN_OS_PATCH'));check(Number.isInteger(minPatch)&&minPatch>0);
  const adminToken=required('OTC_ADMIN_TOKEN');check(adminToken.length>=32);
+ const adminPassword=env.OTC_ADMIN_PASSWORD_FILE?readFileSync(env.OTC_ADMIN_PASSWORD_FILE,'utf8').trimEnd():undefined;
+ if(adminPassword!==undefined)check(adminPassword.length>=16&&adminPassword.length<=256&&adminPassword!==adminToken,'Invalid independent web admin password');
  const issueBudget=BigInt(env.OTC_ISSUE_BUDGET??'50000');check(issueBudget>0n&&issueBudget<=50000n);
  return {network,key,spki,database:required('OTC_DB'),attestation:{roots,models,minPatch,allowExperimental:env.OTC_ALLOW_EXPERIMENTAL==='1',skewSeconds:86400,mock:mode==='MOCK'},
- policy:rec(1n,20000n,8n,50000n,262144n,128n,8n,604800n,65536n,86400n),adminToken,issueBudget};
+ policy:rec(1n,20000n,8n,50000n,262144n,128n,8n,604800n,65536n,86400n),adminToken,issueBudget,adminPassword};
 }

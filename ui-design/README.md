@@ -36,3 +36,8 @@ Automatically inspect Android declarations and signed attestation tags without s
 ### Issuer registration retry
 
 On the issuer registration screen, show a concise red reason for activation failure (including up to two profile-specific rejection reasons if applicable). Do not repeat the hardware compatibility declaration list. Keep the retry and secure-lock controls; retry performs full issuer and local verification again.
+
+
+### Web issuer console
+
+The web console uses the implemented mobile palette (#14234B, #354EDB, #F1F4FA, #121B32, #087D61, #A35B10), system sans serif and rounded panels/buttons. Responsive navigation, overview metrics and data tables, password-only authentication, explicit confirmation before administrative mutations. Amounts use OTC test units and ledger views distinguish known state from unknown offline transfers.
