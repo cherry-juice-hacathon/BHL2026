@@ -14,7 +14,7 @@ internal enum class TopupState { CREATING, PENDING, WAITING_FOR_CONFIRMATION, CO
 internal data class TopupStatus(val state:TopupState,val checkoutUrl:String?) {
     companion object {
         fun parse(raw:ByteArray,pending:PendingTopup):TopupStatus {
-            val reply=decode(raw)
+            val reply=CborCodec.decode(raw).dict()
             require(reply.values.keys==setOf(uint(0),uint(1),uint(2),uint(3)))
             require(reply[0].bytesValue()==pending.id && reply[1].uintValue()==pending.amount)
             val state=TopupState.valueOf(reply[2].textValue())
@@ -32,7 +32,7 @@ internal data class TopupStatus(val state:TopupState,val checkoutUrl:String?) {
 internal class PayuClient(private val context:Context,private val setup:LocalSetup,private val runtime:WalletRuntime) {
     private suspend fun call(pending:PendingTopup,create:Boolean):TopupStatus=withContext(Dispatchers.IO) {
         val c=requireNotNull(setup.config());val http=IssuerHttpClient(c.url)
-        val fields=mutableListOf<Cbor>(b(c.networkId),b(runtime.identity.walletId),b(pending.id))
+        val fields=mutableListOf<Cbor>(Cbor.Bstr(c.networkId),Cbor.Bstr(runtime.identity.walletId),Cbor.Bstr(pending.id))
         if(create)fields.add(Cbor.UInt(pending.amount))
         val body=record(*fields.toTypedArray())
         val domain=if(create)"OTC/PAYU-CREATE/v1" else "OTC/PAYU-STATUS/v1"
