@@ -13,10 +13,10 @@ import java.security.GeneralSecurityException
 import java.util.concurrent.CancellationException
 
 internal fun issuerPolicyMessage(code:String?):String?=when(code) {
-    "MODEL_NOT_LISTED" -> "Model lub profil nie znajduje się na liście dopuszczonych urządzeń emitenta."
-    "MODEL_NOT_QUALIFIED" -> "Model lub profil nie ma wymaganej kwalifikacji emitenta."
-    "NEW_KEYS_DISABLED" -> "Emitent nie zezwala na nowe klucze dla tego modelu i profilu."
-    "MODEL_REVOKED" -> "Model lub profil został odwołany przez emitenta."
+    "MODEL_NOT_LISTED" -> "Kombinacja modelu, profilu i rodzaju 405 nie znajduje się na liście dopuszczonych urządzeń emitenta."
+    "MODEL_NOT_QUALIFIED" -> "Kombinacja modelu, profilu i rodzaju 405 nie ma wymaganej kwalifikacji emitenta."
+    "NEW_KEYS_DISABLED" -> "Emitent nie zezwala na nowe klucze dla tej kombinacji profilu i rodzaju 405."
+    "MODEL_REVOKED" -> "Wariant urządzenia został odwołany przez emitenta."
     "CERTIFICATE_REVOKED" -> "Certyfikat atestacji został odwołany przez emitenta."
     "ATTESTATION_INVALID" -> "Atestacja urządzenia nie spełnia wymagań emitenta."
     "ATTESTATION_REQUIRED" -> "Wymagana jest aktualna aplikacja z obsługą atestacji przy rejestracji."
