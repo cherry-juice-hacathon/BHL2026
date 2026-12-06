@@ -9,7 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal data class PendingTopup(val id:Bytes,val amount:ULong)
-internal enum class TopupState { CREATING, PENDING, WAITING_FOR_CONFIRMATION, COMPLETED, CANCELED, CONSUMED }
+internal enum class TopupState { CREATING, PENDING, WAITING_FOR_CONFIRMATION, COMPLETED, CANCELED, CONSUMED, REJECTED }
 internal data class TopupStatus(val state:TopupState,val checkoutUrl:String?) {
     companion object {
         fun parse(raw:ByteArray,pending:PendingTopup):TopupStatus {
