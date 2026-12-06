@@ -17,8 +17,7 @@ class MintClient(private val context:Context,private val setup:LocalSetup,privat
         val c=requireNotNull(setup.config());val client=IssuerHttpClient(c.url)
         val t=runtime.trust.current().snapshot;val pol=ProofPolicy.from(t.currentSignedPolicy[0].dict())
         require(amount in 1uL..pol.maxOutput && runtime.identity.walletId !in t.revokedWallets)
-        val existing=setup.pendingMint()
-        val (alias,request)=if(existing!=null) existing else {
+        suspend fun fresh():Pair<String,ByteArray> {
             val requestId=ProtocolIds.nonce()
             val challengeBody=record(b(c.networkId),b(runtime.identity.walletId),b(requestId),Cbor.UInt(amount))
             val challengeMsg=domain("OTC/MINT-CHALLENGE/v1",challengeBody)
@@ -33,11 +32,20 @@ class MintClient(private val context:Context,private val setup:LocalSetup,privat
                 b(challenge),out.toCbor(),bytes(builder.build()),runtime.identity.cert)
             val req=encode(record(body,bytes(sign(domain("OTC/MINT-REQUEST/v1",body)))))
             setup.persistMint(key.alias,req)
-            key.alias to req
+            return key.alias to req
         }
+        val (pending,rawReply)=submitMintWithRecovery(
+            existing=setup.pendingMint(),
+            fresh=::fresh,
+            discard={ setup.clearMint() },
+            submit={ (_,request) ->
+                require(decode(request)[0].dict()[3].uintValue()==amount) { "Ponów zasilenie na tę samą oczekującą kwotę." }
+                client.mint(decode(request))
+            }
+        )
+        val (alias,request)=pending
         val body=decode(request)[0].dict()
-        require(body[3].uintValue()==amount) { "Retry the same pending mint amount" }
-        val reply=decode(client.mint(decode(request)))
+        val reply=decode(rawReply)
         require(reply.values.keys==setOf(uint(0),uint(1)))
         val coinId=reply[0].bytesValue();val bundle=reply[1].bytesValue().copy()
         val verified=runtime.verifier.validateHistory(bundle,runtime.trust.current().snapshot)
