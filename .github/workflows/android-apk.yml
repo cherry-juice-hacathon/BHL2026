@@ -1,0 +1,158 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/android-apk.yml'
+      - 'android/app/build.gradle.kts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      version_code: ${{ steps.version.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute commit-specific version code
+        id: version
+        run: echo "code=$(git rev-list --first-parent --count HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK 35
+        run: |
+          set -eu
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$manager"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          if [ ! -f "$sdk/platforms/android-35/android.jar" ] || [ ! -x "$sdk/build-tools/35.0.0/apksigner" ]; then
+            "$manager" --sdk_root="$sdk" "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - name: Build and test exact commit
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: gradle --no-daemon -PunplugpayCiVersionCode="$VERSION_CODE" :app:testDebugUnitTest :app:assembleDebug
+      - name: Upload build candidate (not a distribution signature)
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-candidate-${{ github.sha }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-tests-${{ github.sha }}
+          path: android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download exact build
+        uses: actions/download-artifact@v4
+        with:
+          name: android-build-candidate-${{ github.sha }}
+          path: candidate
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install signing tools
+        run: |
+          set -eu
+          sdk="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ ! -x "$sdk/build-tools/35.0.0/apksigner" ]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" "build-tools;35.0.0"
+          fi
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+      - name: Sign and verify APK with persistent distribution key
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_KEYSTORE_B64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Configure ANDROID_KEYSTORE_B64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS and ANDROID_KEY_PASSWORD in GitHub Actions secrets. Never distribute a per-run debug signing key."
+            exit 1
+          fi
+          umask 077
+          keystore="$(mktemp "$RUNNER_TEMP/unplugpay-keystore.XXXXXX")"
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 --decode > "$keystore"
+          mkdir -p dist
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+            --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+            --out dist/UnplugPay.apk candidate/app-debug.apk
+          "$tools/apksigner" verify --verbose --print-certs dist/UnplugPay.apk > dist/signing-certificate.txt
+          "$tools/zipalign" -c -P 16 4 dist/UnplugPay.apk
+          (cd dist && sha256sum UnplugPay.apk > SHA256SUMS.txt)
+      - name: Upload signed APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnplugPay-${{ github.sha }}
+          path: |
+            dist/UnplugPay.apk
+            dist/SHA256SUMS.txt
+            dist/signing-certificate.txt
+          if-no-files-found: error
+          retention-days: 30
+      - name: Publish commit-specific GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          tag="android-$GITHUB_SHA"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists; refusing to overwrite published assets."
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,url > existing-release.json
+            jq -e '(.isDraft == false) and .isPrerelease and ([.assets[] | select(.size > 0) | .name] | sort == ["SHA256SUMS.txt","UnplugPay.apk","signing-certificate.txt"])' existing-release.json >/dev/null
+            jq -r '.url' existing-release.json
+            exit 0
+          fi
+          short="${GITHUB_SHA:0:8}"
+          {
+            echo "UnplugPay test APK — PayU Sandbox / test funds only."
+            echo
+            echo "Source commit: $GITHUB_SHA"
+            echo "Android versionCode: $VERSION_CODE"
+            echo "CI: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "Requires Android 12+. Only update an existing installation when its signing certificate matches. Never uninstall a wallet containing unspent offline coins just to change signing keys."
+            echo "Verify SHA256SUMS.txt before installing."
+          } > release-notes.txt
+          gh release create "$tag" dist/UnplugPay.apk dist/SHA256SUMS.txt dist/signing-certificate.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "UnplugPay Android · $short" --notes-file release-notes.txt

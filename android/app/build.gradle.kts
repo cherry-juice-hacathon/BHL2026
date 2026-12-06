@@ -4,6 +4,10 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+// CI uses a monotonically increasing main-history version; local builds retain 1.
+val ciVersionCode = providers.gradleProperty("unplugpayCiVersionCode").orNull?.toInt() ?: 1
+require(ciVersionCode in 1..2100000000) { "Invalid Android versionCode" }
+
 android {
     namespace = "pl.cherryjuice.otc.debug"
     compileSdk = 35
@@ -11,7 +15,7 @@ android {
         applicationId = "pl.cherryjuice.otc.debug"
         minSdk = 31
         targetSdk = 35
-        versionCode = 1
+        versionCode = ciVersionCode
         versionName = "0.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

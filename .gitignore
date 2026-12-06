@@ -1,0 +1,29 @@
+# Signing keys and local credentials must never be committed.
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dpapi.xml
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Local deployment configuration and scripts are intentionally untracked.
+Dockerfile*
+docker-compose*
+docker-stack*
+stack.yml
+stack.yaml
+stack.*.yml
+stack.*.yaml
+compose.yml
+compose.yaml
+compose.*.yml
+compose.*.yaml
+*swarm*.yml
+*swarm*.yaml
+deploy/
+deployment/
+deploy*
+scripts/deploy*

@@ -102,3 +102,5 @@ Every implementation PR must update **Implemented** and **To implement** separat
 - Button icon alignment (PR #39): native measured icon/label content, fixed spacing, centered inline/stacked/icon-only variants, start-aligned action tiles; geometry and device rendering tests added. Fixed CharSequence fallback compilation error and merged PayU changes; CI rerun and device verification pending.
 
 - PayU live Sandbox diagnostic: OAuth and order creation succeeded (HTTP 200/302), hosted checkout returned merch-prod.snd.payu.com; fix exact allowlist on backend and Android, normalize provider NEW to PENDING, regressions added; full physical checkout pending.
+
+- Android CI publishing: main push/manual workflow builds and runs JVM tests, packages APK with commit-specific monotonic versionCode, signs with persistent GitHub Actions secret, verifies APK and publishes immutable-by-convention per-commit prerelease with SHA-256 and signing certificate. PR build uploads temporary debug APK for clean-install testing. Distribution key configuration and first signed release remain pending.
