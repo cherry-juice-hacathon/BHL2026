@@ -22,6 +22,7 @@ export class LedgerDb{
  CREATE TABLE IF NOT EXISTS policies(id TEXT PRIMARY KEY,body BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS trust(version INTEGER PRIMARY KEY,package BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS managed_models(brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL,qualified INTEGER NOT NULL,new_keys INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(brand,model,profile));
+ CREATE TABLE IF NOT EXISTS model_variants(brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL CHECK(profile IN (1,2)),usage TEXT NOT NULL CHECK(usage IN ('hardware','software')),qualified INTEGER NOT NULL,new_keys INTEGER NOT NULL,archived INTEGER NOT NULL DEFAULT 0,revoked INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(brand,model,profile,usage));
  CREATE TABLE IF NOT EXISTS admin_notes(kind TEXT NOT NULL,ref TEXT NOT NULL,note TEXT NOT NULL,PRIMARY KEY(kind,ref));
  CREATE TABLE IF NOT EXISTS wallet_limits(wallet TEXT PRIMARY KEY,budget TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS enabled_models(brand TEXT NOT NULL,model TEXT NOT NULL,profile INTEGER NOT NULL,PRIMARY KEY(brand,model,profile));
