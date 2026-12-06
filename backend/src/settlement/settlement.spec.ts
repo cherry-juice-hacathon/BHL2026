@@ -153,6 +153,25 @@ test('HTTP returns real CBOR and admin rejects unauthenticated access',async()=>
   const denied=await fetch(url+'/v1/wallet/register',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(f.registrationRequest(bad,badName,bc,'Xiaomi','24129PN74G')))});
   expect(denied.status).toBe(400);expect((await denied.json()).code).toBe('MODEL_NOT_QUALIFIED');
   expect(db.get('SELECT * FROM wallets WHERE id=?',walletId(badPk).toString('hex'))).toBeUndefined();
+  const post=(route:string,v:Cbor)=>fetch(url+'/v1/wallet/'+route,{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(v))});
+  const proof=at(at(f.registrationRequest(bad,badName,bc,'Xiaomi','24129PN74G'),0),4);
+  const diagnostic=rec(f.network,badPk,bc,1n,'MODEL_NOT_QUALIFIED','untrusted-brand','untrusted-model',[proof]);
+  const signed=rec(diagnostic,sign(bad.privateKey,domain('OTC/REGISTER-DIAGNOSTIC/v1',diagnostic)));
+  expect((await post('diagnostic',signed)).status).toBe(201);
+  expect((await post('diagnostic',signed)).status).toBe(201);
+  const local=rec(f.network,badPk,bc,2n,'KEY_GENERATION_FAILED','Xiaomi','24129PN74G',[]);
+  expect((await post('diagnostic',rec(local,sign(bad.privateKey,domain('OTC/REGISTER-DIAGNOSTIC/v1',local))))).status).toBe(201);
+  expect((await post('diagnostic',rec(local,sign(wallet.privateKey,domain('OTC/REGISTER-DIAGNOSTIC/v1',local))))).status).toBe(400);
+  const malformed=await fetch(url+'/v1/wallet/register',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array([255])});expect(malformed.status).toBe(400);
+  const attempts=db.all('SELECT * FROM registration_attempts ORDER BY id');
+  expect(attempts.map(x=>[x.stage,x.result,x.reason])).toEqual([
+   ['CHALLENGE','SUCCESS','CHALLENGE_ISSUED'],['REGISTER','SUCCESS','REGISTERED'],
+   ['REGISTER','REJECTED','MODEL_NOT_QUALIFIED'],['LOCAL_PROFILE','REJECTED','MODEL_NOT_QUALIFIED'],
+   ['LOCAL_PROFILE','REJECTED','KEY_GENERATION_FAILED'],['REGISTER','REJECTED','INVALID_REQUEST']]);
+  expect(attempts[2]).toMatchObject({brand:'Xiaomi',model:'24129PN74G',profile:1,usage:'hardware',source:'ATTESTED'});
+  expect(attempts[3]).toMatchObject({brand:'Xiaomi',model:'24129PN74G',source:'ATTESTED'});
+  expect(attempts[4]).toMatchObject({profile:2,usage:null,source:'CLIENT_REPORTED'});
+  expect(db.get('SELECT * FROM wallets WHERE id=?',walletId(badPk).toString('hex'))).toBeUndefined();
   expect((await fetch(url+'/v1/admin/summary')).status).toBe(401);
   const summary=await fetch(url+'/v1/admin/summary',{headers:{authorization:'Bearer '+f.issuer.cfg.adminToken}});expect(summary.status).toBe(200);expect((await summary.json()).mode).toBe('MOCK');
  }finally{await app.close();}
@@ -180,6 +199,15 @@ test('web admin password, session, CSRF and audited controls',async()=>{
   const login=await fetch(url+'/admin/api/login',{method:'POST',headers:{'content-type':'application/json','x-unplugpay-admin':'1'},body:JSON.stringify({password:f.issuer.cfg.adminPassword})});
   expect(login.status).toBe(200);const cookie=login.headers.get('set-cookie')!;expect(cookie).toContain('HttpOnly');expect(cookie).toContain('Secure');expect(cookie).toContain('SameSite=Strict');
   const sessionCookie=cookie.split(';')[0],csrf=(await login.json()).csrf;
+  expect((await fetch(url+'/admin/api/data/registration_attempts')).status).toBe(401);
+  f.issuer.logRegistration('REGISTER','REJECTED','MODEL_NOT_LISTED');
+  f.issuer.logRegistration('CHALLENGE','SUCCESS','CHALLENGE_ISSUED');
+  const logPage=await fetch(url+'/admin/api/data/registration_attempts',{headers:{cookie:sessionCookie}});
+  expect(logPage.status).toBe(200);const logRows=await logPage.json();
+  expect(logRows.map((x:any)=>x.reason)).toEqual(['CHALLENGE_ISSUED','MODEL_NOT_LISTED']);
+  const older=await fetch(url+'/admin/api/data/registration_attempts?after='+logRows[0].id,{headers:{cookie:sessionCookie}});
+  expect((await older.json()).map((x:any)=>x.reason)).toEqual(['MODEL_NOT_LISTED']);
+
   const action=(body:unknown,token=csrf)=>fetch(url+'/admin/api/action',{method:'POST',headers:{cookie:sessionCookie,'content-type':'application/json','x-csrf-token':token},body:JSON.stringify(body)});
   expect((await action({action:'issuance',paused:true,budget:'10000'},'invalid')).status).toBe(403);
   expect(f.issuer.issuancePaused()).toBe(false);
