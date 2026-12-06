@@ -22,13 +22,12 @@ export class AdminController{
  const b=body as Record<string,unknown>;check(b&&typeof b==='object');const d=this.issuer.db;
  return d.tx(()=>{let changed=false;
  if(b.kind==='wallet'){check(typeof b.wallet==='string'&&/^[a-f0-9]{64}$/.test(b.wallet));check(d.get('SELECT id FROM wallets WHERE id=?',b.wallet));changed=Number(d.run('UPDATE wallets SET revoked=1 WHERE id=? AND revoked=0',b.wallet).changes)>0;}
- else if((b.kind==='new_keys'||b.kind==='model')&&b.usageLimit!==undefined){
+ else if(b.kind==='new_keys'||b.kind==='model'){
   check(typeof b.brand==='string'&&typeof b.model==='string'&&(b.profile===1||b.profile===2)&&(b.usageLimit==='hardware'||b.usageLimit==='software'));
   const m=this.issuer.modelVariants().find(m=>m.brand===b.brand&&m.model===b.model&&m.profile===b.profile&&m.usageLimit===b.usageLimit);check(m);
   const revoked=b.kind==='model'||m.revoked;changed=b.kind==='model'?!m.revoked:m.newKeys;
   if(changed)d.run('INSERT INTO model_variants(brand,model,profile,usage,qualified,new_keys,archived,revoked) VALUES(?,?,?,?,?,0,?,?) ON CONFLICT(brand,model,profile,usage) DO UPDATE SET new_keys=0,revoked=excluded.revoked',m.brand,m.model,m.profile,m.usageLimit,Number(m.qualified),Number(m.archived),Number(revoked));
  }
- else if(b.kind==='new_keys'||b.kind==='model'){check(typeof b.brand==='string'&&typeof b.model==='string'&&(b.profile===1||b.profile===2));check(this.issuer.models().some(m=>m.brand===b.brand&&m.model===b.model&&m.profile===b.profile));if(b.kind==='new_keys')check(!d.get('SELECT 1 FROM model_variants WHERE brand=? AND model=? AND profile=?',b.brand,b.model,b.profile),'Use variant scope');const table=b.kind==='new_keys'?'disabled_models':'revoked_models';changed=Number(d.run('INSERT OR IGNORE INTO '+table+' VALUES(?,?,?)',b.brand,b.model,b.profile).changes)>0;}
  else if(b.kind==='serial'){check(typeof b.serial==='string'&&/^(?:[0-9a-f]{2}){1,32}$/.test(b.serial)&&!b.serial.startsWith('00'));changed=Number(d.run('INSERT OR IGNORE INTO revoked_serials VALUES(?)',b.serial).changes)>0;}
  else throw Error('Unknown revocation');
  if(changed){d.run('INSERT INTO outbox(kind,body,created) VALUES(?,?,?)','ADMIN_REVOCATION',JSON.stringify(b),now());this.issuer.publishTrust();}
