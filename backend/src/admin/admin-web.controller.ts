@@ -42,6 +42,11 @@ export class AdminWebController {
    case 'reports':return d.all('SELECT hash,wallet,length(body) AS bytes,length(result) AS resultBytes FROM reports WHERE hash>? ORDER BY hash LIMIT 100',after).map(x=>({...x,note:this.note('reports',x.hash)}));
    case 'settlements':return d.all('SELECT id,kind,coin,wallet FROM online_results WHERE id>? ORDER BY id LIMIT 100',after).map(x=>({...x,note:this.note('settlements',x.id)}));
    case 'models':return this.issuer.modelVariants().map(m=>({...m,eligible:(m.qualified||this.issuer.cfg.attestation.allowExperimental)&&m.newKeys&&!m.revoked,deleteBlock:this.issuer.variantDeleteBlock(m)}));
+   case 'registration_attempts':{
+    const cursor=after?Number(after):Number.MAX_SAFE_INTEGER;
+    if(!Number.isSafeInteger(cursor)||cursor<1)throw new BadRequestException();
+    return d.all('SELECT id,created,stage,result,reason,wallet,challenge,brand,model,profile,usage AS usageLimit,source FROM registration_attempts WHERE id<? ORDER BY id DESC LIMIT 100',cursor);
+   }
    case 'registrations':return d.all('SELECT challenge,name,expires,used FROM registration WHERE challenge>? ORDER BY challenge LIMIT 100',after);
    case 'serials':return d.all('SELECT serial FROM revoked_serials WHERE serial>? ORDER BY serial LIMIT 100',after).map(x=>({...x,note:this.note('serials',x.serial)}));
    default:throw new NotFoundException();
