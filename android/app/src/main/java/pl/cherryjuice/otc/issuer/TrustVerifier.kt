@@ -58,7 +58,7 @@ class TrustVerifier(private val config:IssuerConfig) {
             sortedUnique(m[2].array())
             m[2].array().map {
                 val model=ModelProfile(m[0].textValue(),m[1].textValue(),profile(it))
-                if(m.values.size==6) ModelRule(model,m[3].uintValue()==1uL,m[5].uintValue()==1uL,usage(m[4]))
+                if(m.values.size==6) ModelRule(model,m[3].uintValue()==1uL,m[5].uintValue()==1uL,usage(m[4]),m[5].uintValue()==1uL && model in config.qualifiedModels)
                 else ModelRule(model,m[3].uintValue()==1uL,model in config.qualifiedModels)
             }
         }
