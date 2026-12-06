@@ -12,8 +12,8 @@ export function loadConfig(env=process.env):Config{
  const mockId=id('OTC/MOCK-NETWORK/v1',spki);
  check(mode==='MOCK'?network.equals(mockId):!network.equals(mockId),'Invalid MOCK network separation');
  const roots=(JSON.parse(required('OTC_ROOT_FILES')) as string[]).map(p=>new X509Certificate(readFileSync(p)).raw);check(roots.length>0);
- const models=JSON.parse(required('OTC_MODELS')) as ModelRule[];check(Array.isArray(models)&&models.length>0&&models.every(m=>typeof m.brand==='string'&&typeof m.model==='string'&&[1,2].includes(m.profile)&&typeof m.newKeys==='boolean'&&typeof m.qualified==='boolean'));
- check(new Set(models.map(m=>JSON.stringify([m.brand,m.model,m.profile]))).size===models.length);
+ const models=JSON.parse(required('OTC_MODELS')) as ModelRule[];check(Array.isArray(models)&&models.every(m=>typeof m.brand==='string'&&typeof m.model==='string'&&[1,2].includes(m.profile)&&typeof m.newKeys==='boolean'&&typeof m.qualified==='boolean'&&(m.usageLimit==='hardware'||m.usageLimit==='software')));
+ check(new Set(models.map(m=>JSON.stringify([m.brand,m.model,m.profile,m.usageLimit]))).size===models.length);
  const minPatch=Number(required('OTC_MIN_OS_PATCH'));check(Number.isInteger(minPatch)&&minPatch>0);
  const adminToken=required('OTC_ADMIN_TOKEN');check(adminToken.length>=32);
  const adminPassword=env.OTC_ADMIN_PASSWORD_FILE?readFileSync(env.OTC_ADMIN_PASSWORD_FILE,'utf8').trimEnd():undefined;
