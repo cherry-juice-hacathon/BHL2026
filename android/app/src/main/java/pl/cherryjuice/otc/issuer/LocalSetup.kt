@@ -125,7 +125,7 @@ class LocalSetup(context:Context) {
             require(cert[2].bytesValue()==spki && cert[4].textValue()==c.pseudonym)
             val latest=TrustVerifier(c.issuerConfig()).verify(trust)
             require(latest.snapshot.version>=verified.snapshot.version)
-            require(latest.snapshot.attestationPolicy.permits(candidate.attestation.identity,pl.cherryjuice.otc.attestation.ProofAge.NEW_KEY)) {
+            require(latest.snapshot.attestationPolicy.permits(candidate.attestation.identity,pl.cherryjuice.otc.attestation.ProofAge.NEW_KEY,candidate.attestation.usageLimit)) {
                 "Model/profile no longer eligible"
             }
             require(ProtocolIds.walletId(spki) !in latest.snapshot.revokedWallets)
