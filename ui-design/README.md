@@ -57,3 +57,7 @@ Dedicated gradient welcome screen with a compact brand header, original two-phon
 ### Home refinement (PR #28)
 
 The 01-portfel reference drives profile header, search/settings/operation-status shortcuts, inline PLN balance, two recent real records, outlined funds action and integrated light navigation footer. Real network status and wallet ID are shown. Technical status remains accessible via the bell and settings. Android display labels use PLN; cryptographic wire denomination, amounts and test-only network unchanged. Native scalable typography retained; physical comparison pending.
+
+### Secondary tabs and payment screens
+
+References 02–12 now drive the secondary Android screens: gradient title/back header, rounded white sheet, light mint operation cards, search and filter pills in history, real journal rows with expandable details, payment/funds action tiles, actual nearby discovery state, larger amount keypad, real token and confirmation sheets with explicit irreversible-payment warning. Settings and settlement use the same style. No mock balances, tokens, completion states or bank withdrawal flows are introduced. Existing recovery, acknowledgement retry and online controls are retained. Physical layout and device flow verification pending.
