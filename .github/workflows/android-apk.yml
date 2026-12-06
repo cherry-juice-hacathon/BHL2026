@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/android-apk.yml'
+      - 'android/app/build.gradle.kts'
 
 permissions:
   contents: read
@@ -14,11 +18,19 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      version_code: ${{ steps.version.outputs.code }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compute commit-specific version code
+        id: version
+        run: echo "code=$(git rev-list --first-parent --count HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -38,7 +50,9 @@ jobs:
           fi
       - name: Build and test exact commit
         working-directory: android
-        run: gradle --no-daemon -PunplugpayCiVersionCode="$GITHUB_RUN_NUMBER" :app:testDebugUnitTest :app:assembleDebug
+        env:
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: gradle --no-daemon -PunplugpayCiVersionCode="$VERSION_CODE" :app:testDebugUnitTest :app:assembleDebug
       - name: Upload build candidate (not a distribution signature)
         uses: actions/upload-artifact@v4
         with:
@@ -117,12 +131,15 @@ jobs:
       - name: Publish commit-specific GitHub prerelease
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION_CODE: ${{ needs.build.outputs.version_code }}
         run: |
           set -euo pipefail
           tag="android-$GITHUB_SHA"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $tag already exists; refusing to overwrite published assets."
-            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json url,assets --jq '.url'
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets,url > existing-release.json
+            jq -e '(.isDraft == false) and .isPrerelease and ([.assets[] | select(.size > 0) | .name] | sort == ["SHA256SUMS.txt","UnplugPay.apk","signing-certificate.txt"])' existing-release.json >/dev/null
+            jq -r '.url' existing-release.json
             exit 0
           fi
           short="${GITHUB_SHA:0:8}"
@@ -130,7 +147,7 @@ jobs:
             echo "UnplugPay test APK — PayU Sandbox / test funds only."
             echo
             echo "Source commit: $GITHUB_SHA"
-            echo "Android versionCode: $GITHUB_RUN_NUMBER"
+            echo "Android versionCode: $VERSION_CODE"
             echo "CI: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
             echo "Requires Android 12+. Only update an existing installation when its signing certificate matches. Never uninstall a wallet containing unspent offline coins just to change signing keys."
