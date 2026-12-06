@@ -100,3 +100,5 @@ Every implementation PR must update **Implemented** and **To implement** separat
 - PayU Sandbox top-ups: signed create/status requests, hosted checkout, raw notification signature plus authenticated provider status verification, atomic single-use paid ISSUE, durable Android pending order and mint retry, admin order list; additive SQLite schema. Test-only, CI and physical Sandbox checkout verification pending.
 
 - Button icon alignment (PR #39): native measured icon/label content, fixed spacing, centered inline/stacked/icon-only variants, start-aligned action tiles; geometry and device rendering tests added. Fixed CharSequence fallback compilation error and merged PayU changes; CI rerun and device verification pending.
+
+- PayU live Sandbox diagnostic: OAuth and order creation succeeded (HTTP 200/302), hosted checkout returned merch-prod.snd.payu.com; fix exact allowlist on backend and Android, normalize provider NEW to PENDING, regressions added; full physical checkout pending.

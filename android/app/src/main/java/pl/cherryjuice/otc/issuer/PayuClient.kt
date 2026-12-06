@@ -21,7 +21,7 @@ internal data class TopupStatus(val state:TopupState,val checkoutUrl:String?) {
             val url=reply[3].textValue().takeIf { it.isNotEmpty() }?.also {
                 require(it.length<=2048)
                 val u=URI(it)
-                require(u.scheme=="https" && u.host=="secure.snd.payu.com" && u.userInfo==null && (u.port==-1||u.port==443))
+                require(u.scheme=="https" && u.host in setOf("secure.snd.payu.com","merch-prod.snd.payu.com") && u.userInfo==null && (u.port==-1||u.port==443))
                 require(state==TopupState.PENDING||state==TopupState.WAITING_FOR_CONFIRMATION)
             }
             return TopupStatus(state,url)
