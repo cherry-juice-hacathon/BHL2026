@@ -65,3 +65,7 @@ References 02–12 now drive the secondary Android screens: gradient title/back 
 ### Original branding (PR #34)
 
 Native Android vectors are derived directly from `svg/LogoUp.svg`, `svg/LogoUpText.svg` and `svg/ic_launcher_foreground.svg`, retaining original path coordinates, even-odd fill and green #19CE36. For dark backgrounds only, ink #11171A is replaced with #FDFEFD. The wordmark is used in welcome, registration, loading and activation success, with the original mark in home and secondary headers. The launcher uses the supplied 108-unit adaptive foreground, white #FDFEFD background and round launcher resource. No SVG renderer dependency. Physical verification pending.
+
+### API compatibility and icon alignment
+
+The hardware onboarding screen now requests a disposable challenge and sends public attestation evidence for StrongBox/TEE to the issuer. Only its explicit binary verdict is displayed (Kompatybilne/Niekompatybilne); unavailable API or missing lock is a retry state. This supersedes previous local diagnostic UI descriptions; real registration still independently validates fresh attestation and keeps profile selection unchanged. Centered icon/label groups, equal padding, centered navigation and back vectors. Requires updated backend and physical UI verification.

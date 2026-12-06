@@ -93,7 +93,6 @@ class WalletActivity:Activity() {
     private var networkCallback:ConnectivityManager.NetworkCallback?=null
     private lateinit var shell:LinearLayout
     private var step=Step.WELCOME
-    private var profileChoice:HardwareProfile?=null
     private var hardwareCheck:Job?=null
     private var securityAccepted=false
     private var justRegistered=false
@@ -203,6 +202,7 @@ class WalletActivity:Activity() {
     private fun button(label:String,secondary:Boolean=false,target:LinearLayout=root,weight:Float=0f,
                        action:()->Unit):Button=Button(this).apply {
         text=label;isAllCaps=false;textSize=18f;minimumHeight=dp(56);minHeight=dp(56)
+        gravity=Gravity.CENTER;includeFontPadding=false;minWidth=0;minimumWidth=0
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         backgroundTintList=null;stateListAnimator=null
         val onLight=isLightTarget(target)
@@ -223,13 +223,27 @@ class WalletActivity:Activity() {
             drawable?.setTintList(textColors)
             if(weight>0f && label in setOf("Zapłać","Odbierz")) {
                 setCompoundDrawables(null,drawable,null,null);minimumHeight=dp(90);minHeight=dp(90)
-            } else setCompoundDrawables(drawable,null,null,null)
+            } else {
+                setCompoundDrawablesRelative(drawable,null,null,null)
+                centerIconLabel(this)
+            }
             compoundDrawablePadding=dp(6)
         }
         target.addView(this,LinearLayout.LayoutParams(if(weight>0f)0 else -1,-2,weight).apply {
             topMargin=dp(8);bottomMargin=dp(4);if(weight>0f){leftMargin=dp(3);rightMargin=dp(3)}
         })
         buttons.add(this)
+    }
+    // Center the entire icon + label group; preserve equal insets on narrow screens.
+    private fun centerIconLabel(button:Button) {
+        button.addOnLayoutChangeListener { _,left,_,right,_,_,_,_,_ ->
+            if((button.gravity and Gravity.HORIZONTAL_GRAVITY_MASK)!=Gravity.CENTER_HORIZONTAL)return@addOnLayoutChangeListener
+            val glyph=button.compoundDrawablesRelative[0]?:button.compoundDrawablesRelative[2]?:return@addOnLayoutChangeListener
+            val labelWidth=button.text.toString().split('\n').maxOfOrNull{button.paint.measureText(it)}?:0f
+            val group=labelWidth+glyph.bounds.width()+button.compoundDrawablePadding
+            val inset=maxOf(dp(12),((right-left-group)/2f).toInt())
+            if(button.paddingLeft!=inset||button.paddingRight!=inset)button.setPadding(inset,button.paddingTop,inset,button.paddingBottom)
+        }
     }
     private fun actionIcon(label:String):Int?=when(label) {
         "Zapłać" -> pl.cherryjuice.otc.debug.R.drawable.ic_send
@@ -271,7 +285,7 @@ class WalletActivity:Activity() {
             Triple(Page.PAYMENTS,"Płatności",pl.cherryjuice.otc.debug.R.drawable.ic_transfer)).forEach { (dest,label,icon) ->
             val selected=page==dest
             val tab=Button(this).apply {
-                text=label;isAllCaps=false;textSize=12f;gravity=Gravity.CENTER
+                text=label;isAllCaps=false;textSize=12f;gravity=Gravity.CENTER;includeFontPadding=false
                 typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
                 minimumHeight=dp(64);minHeight=dp(64);minimumWidth=0;minWidth=0
                 setPadding(dp(2),dp(5),dp(2),dp(5))
@@ -312,7 +326,7 @@ class WalletActivity:Activity() {
         val b=ImageButton(this).apply {
             setImageResource(res);setColorFilter(surface);contentDescription=label
             background=rounded(Color.argb(48,255,255,255),24);backgroundTintList=null;stateListAnimator=null
-            setPadding(dp(10),dp(10),dp(10),dp(10));scaleType=ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10),dp(10),dp(10),dp(10));scaleType=ImageView.ScaleType.FIT_CENTER
             setOnClickListener{if(work?.isActive!=true)action()}
         }
         target.addView(b,LinearLayout.LayoutParams(dp(44),dp(44)).apply{leftMargin=dp(4)})
@@ -356,7 +370,10 @@ class WalletActivity:Activity() {
         }
         outer.addView(head,LinearLayout.LayoutParams(-1,-2))
         val backButton=Button(this).apply{
-            text="‹";textSize=32f;isAllCaps=false;gravity=Gravity.CENTER
+            text="";isAllCaps=false;gravity=Gravity.CENTER;includeFontPadding=false
+            val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_back)?.mutate()
+            arrow?.setBounds(0,0,dp(24),dp(24));arrow?.setTint(surface)
+            setCompoundDrawables(null,arrow,null,null)
             setTextColor(surface);background=rounded(Color.argb(48,255,255,255),24)
             backgroundTintList=null;stateListAnimator=null;setPadding(0,0,0,0)
             minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
@@ -419,7 +436,7 @@ class WalletActivity:Activity() {
         val line=row(card)
         val icon=ImageView(this).apply{
             setImageResource(if(rec.kind=="REFRESH")pl.cherryjuice.otc.debug.R.drawable.ic_refresh else if(rec.incoming)pl.cherryjuice.otc.debug.R.drawable.ic_receive else pl.cherryjuice.otc.debug.R.drawable.ic_send)
-            setColorFilter(green);background=rounded(Color.rgb(211,233,219),24);setPadding(dp(11),dp(11),dp(11),dp(11))
+            setColorFilter(green);background=rounded(Color.rgb(211,233,219),24);setPadding(dp(11),dp(11),dp(11),dp(11));scaleType=ImageView.ScaleType.FIT_CENTER
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         line.addView(icon,LinearLayout.LayoutParams(dp(44),dp(44)).apply{rightMargin=dp(10)})
@@ -595,7 +612,10 @@ class WalletActivity:Activity() {
                         addState(intArrayOf(android.R.attr.state_pressed),rounded(mint,24,green))
                         addState(intArrayOf(),rounded(surface,24,green))
                     }
-                    setTextColor(green);setCompoundDrawables(null,null,null,null);text="↕  Zarządzaj środkami"
+                    setTextColor(green);setCompoundDrawables(null,null,null,null);text="Zarządzaj środkami"
+                    val glyph=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_transfer)?.mutate()
+                    glyph?.setBounds(0,0,dp(20),dp(20));glyph?.setTint(green)
+                    setCompoundDrawablesRelative(glyph,null,null,null);compoundDrawablePadding=dp(8);centerIconLabel(this)
                     textSize=16f;minHeight=dp(44);minimumHeight=dp(44)
                     layoutParams=LinearLayout.LayoutParams(-2,-2).apply{gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(8);bottomMargin=dp(8)}
                 }
@@ -904,29 +924,6 @@ class WalletActivity:Activity() {
     }
     private fun preflight()=AttestationPreflight(this,secure(),setup.config()?.minOsPatch?:IssuerDeployment.MIN_OS_PATCH)
 
-    private fun showCompatibility(report:CompatibilityReport,target:LinearLayout) {
-        fun show(check:HardwareCheck,container:LinearLayout) {
-            val (prefix,color)=when(check.state) {
-                CheckState.PASS -> "✓" to green
-                CheckState.FAIL -> "✕" to Color.rgb(180,35,24)
-                CheckState.INFO -> "•" to amber
-                CheckState.UNKNOWN -> "—" to muted
-            }
-            text(prefix+" "+check.label,16f,color,container,true)
-            text(check.detail,14f,muted,container)
-            space(8,container)
-        }
-        text("Deklaracje Androida",22f,bold=true,target=target)
-        val declarations=panel(target)
-        report.declarations.forEach { show(it,declarations) }
-        report.profiles.forEach { profile ->
-            text(profile.profile.name,22f,bold=true,target=target)
-            val card=panel(target)
-            profile.checks.forEach { show(it,card) }
-        }
-        text("Zgodność lokalna nie zastępuje kwalifikacji emitenta. Nie wykonano żadnego podpisu.",14f,muted,target)
-    }
-
     private suspend fun registerChecked():String {
         return try {
             runtime=setup.register { profile ->
@@ -936,7 +933,10 @@ class WalletActivity:Activity() {
             justRegistered=true
             "Portfel zarejestrowany"
         } catch(e:CancellationException) { throw e }
-        catch(e:Exception) { RegistrationErrors.userMessage(e) }
+        catch(e:Exception) {
+            val apiRejection=generateSequence<Throwable>(e){it.cause}.filterIsInstance<IssuerHttpException>().any{it.policyCode!=null}
+            if(apiRejection)"Niekompatybilne" else "Nie udało się aktywować portfela. Spróbuj ponownie."
+        }
     }
     /** Dedicated first-run landing; setup and device qualification are unchanged. */
     private fun renderWelcome(message:String) {
@@ -973,7 +973,8 @@ class WalletActivity:Activity() {
         start.minimumHeight=dp(60);start.minHeight=dp(60)
         val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_forward)?.mutate()
         arrow?.setBounds(0,0,dp(22),dp(22));arrow?.setTint(surface)
-        start.setCompoundDrawables(null,null,arrow,null)
+        start.setCompoundDrawablesRelative(null,null,arrow,null)
+        start.compoundDrawablePadding=dp(8);centerIconLabel(start)
     }
 
     private fun renderSetup(c:SetupConfig?,message:String) {
@@ -1019,50 +1020,37 @@ class WalletActivity:Activity() {
             Step.WELCOME -> Unit // Rendered separately above.
             Step.HARDWARE -> {
                 heading("Sprawdźmy Twój telefon","")
-                profileChoice=null
                 val card=panel()
                 space(24,card)
                 val result=text("Sprawdzanie…",30f,target=card,bold=true,center=true)
                 result.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
-                val spinner=ProgressBar(this).apply { isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(primary) }
+                val spinner=ProgressBar(this).apply {isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(primary)}
                 card.addView(spinner,LinearLayout.LayoutParams(dp(42),dp(42)).apply{gravity=Gravity.CENTER_HORIZONTAL})
                 space(24,card)
                 val next=button("Kontynuuj"){goStep(Step.PROFILE)}
-                next.visibility=View.GONE
                 val retry=button("Sprawdź ponownie",true){goStep(Step.HARDWARE)}
-                retry.visibility=View.GONE
                 val lock=button("Ustaw blokadę ekranu",true){openSecuritySettings()}
-                lock.visibility=View.GONE
+                next.visibility=View.GONE;retry.visibility=View.GONE;lock.visibility=View.GONE
                 button("Wróć",true){goStep(Step.WELCOME)}
-                if(!secure()) {
+                if(!secure()||!online()) {
                     spinner.visibility=View.GONE
-                    result.text="Telefon niezgodny"
-                    result.setTextColor(Color.rgb(180,35,24))
-                    status.text="Aby sprawdzić zgodność, ustaw blokadę ekranu."
-                    lock.visibility=View.VISIBLE
-                    hardwareCheck=scope.launch {
-                        val report=preflight().inspect()
-                        ensureActive()
-                        if(step==Step.HARDWARE)showCompatibility(report,root)
-                    }
+                    result.text="Nie można sprawdzić zgodności"
+                    result.setTextColor(amber)
+                    if(!secure())lock.visibility=View.VISIBLE
+                    else status.text="Połącz się z Internetem."
+                    retry.visibility=View.VISIBLE
                 } else {
-                    hardwareCheck?.cancel()
                     hardwareCheck=scope.launch {
-                        val report=preflight().inspect()
+                        val verdict=try { DeviceCompatibility.check(this@WalletActivity) }
+                            catch(e:CancellationException){throw e}
+                            catch(e:Exception){null}
                         ensureActive()
                         if(step!=Step.HARDWARE)return@launch
-                        profileChoice=report.selected
                         spinner.visibility=View.GONE
-                        result.text=if(report.softwareFallback)"Telefon zgodny — limit programowy" else if(report.selected!=null)"Telefon zgodny" else "Telefon niezgodny"
-                        result.setTextColor(if(report.softwareFallback)amber else if(report.selected!=null)green else Color.rgb(180,35,24))
-                        if(report.selected!=null) {
-                            next.visibility=View.VISIBLE
-                            if(report.softwareFallback)showCompatibility(report,root)
-                        }
-                        else {
-                            showCompatibility(report,root)
-                            retry.visibility=View.VISIBLE
-                        }
+                        result.text=when(verdict){true->"Kompatybilne";false->"Niekompatybilne";null->"Nie można sprawdzić zgodności"}
+                        result.setTextColor(when(verdict){true->green;false->Color.rgb(180,35,24);null->amber})
+                        next.visibility=if(verdict==true)View.VISIBLE else View.GONE
+                        retry.visibility=if(verdict==true)View.GONE else View.VISIBLE
                     }
                 }
             }
@@ -1111,14 +1099,8 @@ class WalletActivity:Activity() {
         launchAction("Łączenie z UnplugPay…") {
             require(online()){"Połącz się z Internetem"}
             require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
-            val report=preflight().inspect()
-            val profile=report.selected
-            if(profile==null) {
-                step=Step.HARDWARE
-                return@launchAction "Telefon niezgodny"
-            }
-            profileChoice=profile
-            val conf=IssuerDeployment.setup(draftName,profile)
+            // Provisional profile until registration chooses the issuer-validated profile.
+            val conf=IssuerDeployment.setup(draftName,HardwareProfile.TEE)
             withContext(Dispatchers.IO){setup.configure(conf)}
             registerChecked()
         }
@@ -1175,7 +1157,7 @@ class WalletActivity:Activity() {
             if(amount!=null)text(format(amount)+" PLN",44f,ink,bold=true,center=true)
             val discovery=panel()
             val icon=ImageView(this).apply{
-                setImageResource(pl.cherryjuice.otc.debug.R.drawable.ic_nearby);setColorFilter(green)
+                setImageResource(pl.cherryjuice.otc.debug.R.drawable.ic_nearby);setColorFilter(green);scaleType=ImageView.ScaleType.FIT_CENTER
                 importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
             discovery.addView(icon,LinearLayout.LayoutParams(dp(44),dp(44)).apply{gravity=Gravity.CENTER_HORIZONTAL})
@@ -1227,7 +1209,10 @@ class WalletActivity:Activity() {
         }
         val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(16),dp(18))}
         val close=Button(this).apply{
-            text="‹";textSize=32f;isAllCaps=false;gravity=Gravity.CENTER;setTextColor(surface)
+            text="";isAllCaps=false;gravity=Gravity.CENTER;includeFontPadding=false
+            val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_back)?.mutate()
+            arrow?.setBounds(0,0,dp(24),dp(24));arrow?.setTint(surface)
+            setCompoundDrawables(null,arrow,null,null);setTextColor(surface)
             background=rounded(Color.argb(48,255,255,255),24);backgroundTintList=null;stateListAnimator=null
             minHeight=0;minimumHeight=0;minWidth=0;minimumWidth=0;setPadding(0,0,0,0)
             contentDescription="Anuluj i wróć";setOnClickListener{dialog.cancel()}
