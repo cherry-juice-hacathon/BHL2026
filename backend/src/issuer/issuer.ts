@@ -9,25 +9,19 @@ export const now=()=>Math.floor(Date.now()/1000);
 export class ExpiredMintChallenge extends Error {}
 export type ModelVariant=ModelRule & {usageLimit:UsageMode;archived:boolean;revoked:boolean};
 export class Issuer{
- constructor(readonly cfg:Config,readonly db:LedgerDb){db.tx(()=>{if(!db.get('SELECT version FROM trust LIMIT 1')||!db.get("SELECT v FROM meta WHERE k='variant_policy_v1'")){this.publishTrust();db.run("INSERT OR REPLACE INTO meta(k,v) VALUES('variant_policy_v1','1')");}});}
+ constructor(readonly cfg:Config,readonly db:LedgerDb){db.tx(()=>{if(!db.get('SELECT version FROM trust LIMIT 1'))this.publishTrust();});}
  get network(){return this.cfg.network;}
- models():ModelRule[]{const rules=new Map(this.cfg.attestation.models.map(m=>[JSON.stringify([m.brand,m.model,m.profile]),m]));for(const row of this.db.all('SELECT * FROM managed_models')){const key=JSON.stringify([row.brand,row.model,row.profile]);const base=rules.get(key);rules.set(key,{brand:row.brand,model:row.model,profile:row.profile,qualified:!!row.qualified||!!base?.qualified,newKeys:!!row.new_keys&&!row.archived});}return [...rules.values()];}
  modelVariants():ModelVariant[]{
-  const rules=new Map<string,ModelVariant>(),key=(m:Pick<ModelRule,'brand'|'model'|'profile'|'usageLimit'>)=>JSON.stringify([m.brand,m.model,m.profile,m.usageLimit]);
-  const groupRevoked=(m:Pick<ModelRule,'brand'|'model'|'profile'>)=>!!this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile);
-  for(const m of this.models())for(const usageLimit of ['hardware','software'] as const){
-   const variant={...m,usageLimit,archived:this.modelArchived(m),revoked:groupRevoked(m),newKeys:this.newKeys(m)};
-   rules.set(key(variant),variant);
-  }
+  const key=(m:ModelRule)=>JSON.stringify([m.brand,m.model,m.profile,m.usageLimit]);
+  const rules=new Map<string,ModelVariant>();
+  for(const m of this.cfg.attestation.models)rules.set(key(m),{...m,archived:false,revoked:false});
   for(const row of this.db.all('SELECT * FROM model_variants')){
-   const variant:ModelVariant={brand:row.brand,model:row.model,profile:row.profile,usageLimit:row.usage,qualified:!!row.qualified,archived:!!row.archived,revoked:!!row.revoked||groupRevoked(row),newKeys:!!row.new_keys&&!row.archived&&!row.revoked&&!groupRevoked(row)};
+   const variant:ModelVariant={brand:row.brand,model:row.model,profile:row.profile,usageLimit:row.usage,qualified:!!row.qualified,archived:!!row.archived,revoked:!!row.revoked,newKeys:!!row.new_keys&&!row.archived&&!row.revoked};
    rules.set(key(variant),variant);
   }
   return [...rules.values()];
  }
- modelArchived(m:Pick<ModelRule,'brand'|'model'|'profile'>){return !!this.db.get('SELECT 1 FROM managed_models WHERE brand=? AND model=? AND profile=? AND archived=1',m.brand,m.model,m.profile);}
  walletBudget(wallet:string){const cap=this.issuanceBudget(),v=this.db.get('SELECT budget FROM wallet_limits WHERE wallet=?',wallet)?.budget;return v===undefined||BigInt(v)>cap?cap:BigInt(v);}
- newKeys(m:{brand:string;model:string;profile:number;newKeys:boolean}){return !this.modelArchived(m)&&!this.db.get('SELECT 1 FROM disabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&!this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)&&(m.newKeys||!!this.db.get('SELECT 1 FROM enabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile));}
  issuancePaused(){return this.db.get("SELECT v FROM admin_settings WHERE k='issuance_paused'")?.v==='1';}
  issuanceBudget(){const v=this.db.get("SELECT v FROM admin_settings WHERE k='issuance_budget'")?.v;return v===undefined||BigInt(v)>this.cfg.issueBudget?this.cfg.issueBudget:BigInt(v);}
  signed(name:string,body:Cbor){return rec(body,sign(this.cfg.key,domain(name,body)));}
@@ -41,7 +35,7 @@ export class Issuer{
  /** Demo only: keep trust version monotonic so old clients cannot roll back their trust cache. */
  resetDemo(){
   check(this.cfg.allowDemoReset===true,'Demo reset disabled');
-  const tables=['wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','managed_models','model_variants','admin_notes','wallet_limits','enabled_models','admin_settings','disabled_models','revoked_models','revoked_serials','outbox','chunks','reports','issuance'] as const;
+  const tables=['wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','model_variants','admin_notes','wallet_limits','admin_settings','revoked_serials','outbox','chunks','reports','issuance'] as const;
   this.db.sql.exec('PRAGMA secure_delete=ON');
   const version=this.db.tx(()=>{
    const actual=this.db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'meta'").map(x=>x.name).sort();
@@ -64,7 +58,7 @@ export class Issuer{
  const rules=sorted(variants.filter(m=>m.qualified||this.cfg.attestation.allowExperimental).map(m=>rec(m.brand,m.model,[BigInt(m.profile)],m.newKeys?1n:0n,usage(m.usageLimit),m.qualified?1n:0n)));
  const body=rec(BigInt(version),this.network,BigInt(now()),[this.cfg.spki],sorted(this.cfg.attestation.roots),this.policy(),rules,
  sorted(this.db.all('SELECT serial FROM revoked_serials').map(x=>Buffer.from(x.serial,'hex'))),
- sorted([...this.db.all('SELECT * FROM revoked_models').map(x=>rec(x.brand,x.model,BigInt(x.profile))),...variants.filter(m=>m.revoked).map(m=>rec(m.brand,m.model,BigInt(m.profile),usage(m.usageLimit)))]),
+ sorted(variants.filter(m=>m.revoked).map(m=>rec(m.brand,m.model,BigInt(m.profile),usage(m.usageLimit)))),
  sorted(this.db.all('SELECT id FROM wallets WHERE revoked=1').map(x=>Buffer.from(x.id,'hex'))),
  sorted(this.db.all('SELECT coin FROM quarantine').map(x=>Buffer.from(x.coin,'hex'))));
  validate('trustBody',body);const raw=encode(rec(body,sign(this.cfg.key,domain('OTC/TRUST-SIGN/v1',id(names.trust,body)))),Number(uint(at(this.cfg.policy,8))));
@@ -106,7 +100,7 @@ export class Issuer{
  const expected=challenge??bin(at(proof,2));
  return fresh?this.freshAttestation(proof,dict(at(bundle,4)),expected):attest(proof,dict(at(bundle,4)),expected,{...this.cfg.attestation,models:this.modelVariants()},false);
  }
- permitted(h:Hardware){return !this.db.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',h.brand,h.model,h.profile)&&!this.db.get('SELECT 1 FROM model_variants WHERE brand=? AND model=? AND profile=? AND revoked=1 AND (usage=? OR ? IS NULL)',h.brand,h.model,h.profile,h.usageLimit??null,h.usageLimit??null)&&!h.serials.some(s=>this.db.get('SELECT 1 FROM revoked_serials WHERE serial=?',s));}
+ permitted(h:Hardware){return (h.usageLimit==='hardware'||h.usageLimit==='software')&&!this.db.get('SELECT 1 FROM model_variants WHERE brand=? AND model=? AND profile=? AND revoked=1 AND usage=?',h.brand,h.model,h.profile,h.usageLimit)&&!h.serials.some(s=>this.db.get('SELECT 1 FROM revoked_serials WHERE serial=?',s));}
  storeCoin(origin:Buffer,index:number,out:Cbor,h:Hardware){const cid=coinId(origin,index).toString('hex'),raw=encode(out),key=sha(bin(at(out,1),1,512)).toString('hex');const old=this.db.get('SELECT * FROM coins WHERE id=?',cid);
  if(old){check(bytes(old.output).equals(raw));return cid;}this.db.run('INSERT INTO coins VALUES(?,?,?,?,?,?,?)',cid,origin.toString('hex'),hex(at(out,3)),key,uint(at(out,0)).toString(),raw,JSON.stringify(h));return cid;}
  storeNode(nid:string,kind:string,node:Cbor){const raw=encode(node),old=this.db.get('SELECT * FROM nodes WHERE id=?',nid);if(old){check(old.kind===kind&&eq(at(decode(bytes(old.body)),0),at(node,0)));return;}this.db.run('INSERT INTO nodes VALUES(?,?,?)',nid,kind,raw);}
