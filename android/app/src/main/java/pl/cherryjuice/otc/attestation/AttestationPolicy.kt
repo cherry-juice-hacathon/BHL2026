@@ -26,15 +26,15 @@ enum class HardwareProfile(val securityLevel: Int) {
 enum class ProofAge { NEW_KEY, HISTORICAL, READY_VALIDATED }
 
 internal enum class AttestationPolicyReason(val description:String) {
-    MODEL_NOT_LISTED("Model lub profil nie znajduje się na liście dopuszczonych urządzeń emitenta (brak wpisu lub kwalifikacji)."),
-    MODEL_REVOKED("Model lub profil został odwołany przez emitenta."),
-    MODEL_NOT_QUALIFIED("Model lub profil nie ma wymaganej kwalifikacji emitenta."),
+    MODEL_NOT_LISTED("Kombinacja modelu, profilu i rodzaju 405 nie znajduje się na liście dopuszczonych urządzeń emitenta."),
+    MODEL_REVOKED("Wariant urządzenia został odwołany przez emitenta."),
+    MODEL_NOT_QUALIFIED("Wariant urządzenia nie ma wymaganej kwalifikacji emitenta."),
     NEW_KEYS_DISABLED("Emitent nie zezwala na tworzenie nowych kluczy dla tego modelu i profilu.")
 }
 internal class AttestationPolicyException(val reason:AttestationPolicyReason) : IllegalArgumentException(reason.name)
 
 data class ModelProfile(val brand: String, val model: String, val profile: HardwareProfile)
-data class ModelRule(val identity: ModelProfile, val newKeys: Boolean, val qualified: Boolean, val usage: UsageLimitEvidence? = null)
+data class ModelRule(val identity: ModelProfile, val newKeys: Boolean, val qualified: Boolean, val usage: UsageLimitEvidence? = null, val locallyQualified: Boolean = qualified)
 
 /**
  * Construct only from a locally authenticated issuer trust package plus local qualification rules.
@@ -70,7 +70,7 @@ class AttestationPolicy(
     }
 
     private fun rule(identity:ModelProfile,usage:UsageLimitEvidence?)=models[identity to usage] ?: models[identity to null]
-    internal fun isExperimental(identity: ModelProfile,usage:UsageLimitEvidence?=null): Boolean = rule(identity,usage)?.qualified != true
+    internal fun isExperimental(identity: ModelProfile,usage:UsageLimitEvidence?=null): Boolean = rule(identity,usage)?.locallyQualified != true
 
     internal fun rejectionReason(identity:ModelProfile, age:ProofAge, usage:UsageLimitEvidence?=null):AttestationPolicyReason? {
         if(identity in revokedModels || (usage!=null && (identity to usage) in revokedVariants))return AttestationPolicyReason.MODEL_REVOKED
