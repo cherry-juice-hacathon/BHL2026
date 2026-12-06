@@ -31,7 +31,7 @@ The tracker describes code present in this revision, including the current PR. *
 | B1. Protocol | Partial | Restricted CBOR, uint64, strict records, domain hashes, low-S P-256, shared vector tests | Shared vector tests passed in CI; complete cross-platform interoperability |
 | B2. Issuer | Partial | SQLite serial ledger, pinned DER attestation accepting one valid hardware or software 405, wallet registration, signed trust/policy and idempotent ISSUE endpoints | Synthetic issuance passed in CI; physical fixtures, deployment, interoperability |
 | B3. Settlement | Partial | Historical graph verification, durable bounded chunk upload, atomic spend/conflict registration, descendant quarantine, redeem/refresh and signed results | HTTP/DAG/refresh and conflict tests passed; dispute response, physical attestation and historical configuration migration |
-| B4. Dashboard API and demo | Partial | Bearer admin audit/revocation endpoints, password-protected web console, session/CSRF checks, bounded issuer controls and durable events, separated MOCK fixture and conflict tests, backend CI | Web dashboard CI/physical browser UX, distributed Android MOCK flow, deployment and verification |
+| B4. Dashboard API and demo | Partial | Bearer admin audit/revocation endpoints, password-protected web console, session/CSRF checks, persistent device CRUD (archive instead of deleting historical qualification), wallet caps, notes, quarantine, registration cleanup and durable events, separated MOCK fixture and conflict tests, backend CI | Web dashboard CI/physical browser UX, distributed Android MOCK flow, deployment and verification |
 
 **Next backend stage:** integrate tested backend with Android and run physical device demo.
 
@@ -52,7 +52,7 @@ The tracker describes code present in this revision, including the current PR. *
 | Z11 | P1 | Settlement/conflict detection | Partial | Local conflict records; issuer graph validation, durable reports, spend/conflict ledger and descendant quarantine | Tests, dispute response and historical evidence qualification archive |
 | Z12 | P1 | Trust package/TRUST_SYNC | Partial | Wire schemas, signed issuer trust/policy publication | Android interoperability, propagation and administrative revocation |
 | Z13 | P1 | Redeem and refresh | Partial | Wire schemas and identifiers, issuer idempotent redeem/REFRESH ledger and signed results | Android interoperability, test execution and dispute handling |
-| Z14 | P1 | Issuer dashboard | Partial | Admin web console, summary, wallet/coin/conflict/report/event APIs, revocation, model-key and issuance controls | CI, browser UX, deployment and verification |
+| Z14 | P1 | Issuer dashboard | Partial | Admin web console, summary, wallet/coin/conflict/report/event APIs, revocation, managed model lifecycle, wallet caps, notes, quarantine, expired/used challenge cleanup and issuance controls | CI, browser UX, deployment and verification |
 | Z15 | P1 | Separate MOCK network | Partial | Derived distinct MOCK network, separate issuer/database/root fixtures and signed conflict test | Distributed Android MOCK demo and test execution |
 | Z16 | P1 | Wallet interface | Partial | Pinned RP connection, automatic activation and foreground reconnect synchronization; attestation-only compatibility onboarding with colored failure details and amber software-405 fallback (no diagnostic/profile controls), signed transfer and recovery UI, amount keypad, real transaction history, online status, neutral OTC display denomination and UnplugPay branding and accessibility labels | Recheck build/tests and physical-device UX; no full hardware qualification claim |
 
@@ -78,3 +78,6 @@ Every implementation PR must update **Implemented** and **To implement** separat
 
 
 - Admin web console branch: password must be provisioned separately as a secret file; no default. In-memory sessions require a single backend instance; no deployment performed. CI, browser and end-to-end verification pending. Historical qualification configuration stays pinned.
+
+
+- Admin device CRUD branch: additive managed registry, historical rules retained, audited controls and signed trust publication. Backend HTTP regressions added; CI and live browser verification pending. No unsafe deletion of financial or signed records.
