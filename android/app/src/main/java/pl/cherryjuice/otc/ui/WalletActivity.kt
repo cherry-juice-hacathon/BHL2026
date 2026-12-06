@@ -202,7 +202,7 @@ class WalletActivity:Activity() {
         }
     }
     private fun button(label:String,secondary:Boolean=false,target:LinearLayout=root,weight:Float=0f,
-                       action:()->Unit):Button=Button(this).apply {
+                       action:()->Unit):IconLabelButton=IconLabelButton(this).apply {
         text=label;isAllCaps=false;textSize=18f;minimumHeight=dp(56);minHeight=dp(56)
         gravity=Gravity.CENTER;includeFontPadding=false;minWidth=0;minimumWidth=0
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
@@ -224,28 +224,15 @@ class WalletActivity:Activity() {
             drawable?.setBounds(0,0,dp(24),dp(24))
             drawable?.setTintList(textColors)
             if(weight>0f && label in setOf("Zapłać","Odbierz")) {
-                setCompoundDrawables(null,drawable,null,null);minimumHeight=dp(90);minHeight=dp(90)
+                setContentIcon(drawable,IconPosition.ABOVE,dp(8));minimumHeight=dp(90);minHeight=dp(90)
             } else {
-                setCompoundDrawablesRelative(drawable,null,null,null)
-                centerIconLabel(this)
+                setContentIcon(drawable,IconPosition.START,dp(8))
             }
-            compoundDrawablePadding=dp(6)
         }
         target.addView(this,LinearLayout.LayoutParams(if(weight>0f)0 else -1,-2,weight).apply {
             topMargin=dp(8);bottomMargin=dp(4);if(weight>0f){leftMargin=dp(3);rightMargin=dp(3)}
         })
         buttons.add(this)
-    }
-    // Center the entire icon + label group; preserve equal insets on narrow screens.
-    private fun centerIconLabel(button:Button) {
-        button.addOnLayoutChangeListener { _,left,_,right,_,_,_,_,_ ->
-            if((button.gravity and Gravity.HORIZONTAL_GRAVITY_MASK)!=Gravity.CENTER_HORIZONTAL)return@addOnLayoutChangeListener
-            val glyph=button.compoundDrawablesRelative[0]?:button.compoundDrawablesRelative[2]?:return@addOnLayoutChangeListener
-            val labelWidth=button.text.toString().split('\n').maxOfOrNull{button.paint.measureText(it)}?:0f
-            val group=labelWidth+glyph.bounds.width()+button.compoundDrawablePadding
-            val inset=maxOf(dp(12),((right-left-group)/2f).toInt())
-            if(button.paddingLeft!=inset||button.paddingRight!=inset)button.setPadding(inset,button.paddingTop,inset,button.paddingBottom)
-        }
     }
     private fun actionIcon(label:String):Int?=when(label) {
         "Zapłać" -> pl.cherryjuice.otc.debug.R.drawable.ic_send
@@ -286,7 +273,7 @@ class WalletActivity:Activity() {
             Triple(Page.HISTORY,"Historia",pl.cherryjuice.otc.debug.R.drawable.ic_history),
             Triple(Page.PAYMENTS,"Płatności",pl.cherryjuice.otc.debug.R.drawable.ic_transfer)).forEach { (dest,label,icon) ->
             val selected=page==dest
-            val tab=Button(this).apply {
+            val tab=IconLabelButton(this).apply {
                 text=label;isAllCaps=false;textSize=12f;gravity=Gravity.CENTER;includeFontPadding=false
                 typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
                 minimumHeight=dp(64);minHeight=dp(64);minimumWidth=0;minWidth=0
@@ -296,8 +283,8 @@ class WalletActivity:Activity() {
                 val fg=if(selected)surface else ink
                 setTextColor(fg)
                 val glyph=getDrawable(icon)?.mutate()
-                glyph?.setBounds(0,0,dp(if(integrated)18 else 24),dp(if(integrated)18 else 24));glyph?.setTint(fg)
-                setCompoundDrawables(null,glyph,null,null);compoundDrawablePadding=dp(2)
+                glyph?.setBounds(0,0,dp(22),dp(22));glyph?.setTint(fg)
+                setContentIcon(glyph,IconPosition.ABOVE,dp(5))
                 isSelected=selected;contentDescription=label+if(selected)", wybrano" else ""
                 setOnClickListener{navigate(dest)}
             }
@@ -328,7 +315,7 @@ class WalletActivity:Activity() {
         val b=ImageButton(this).apply {
             setImageResource(res);setColorFilter(surface);contentDescription=label
             background=rounded(Color.argb(48,255,255,255),24);backgroundTintList=null;stateListAnimator=null
-            setPadding(dp(10),dp(10),dp(10),dp(10));scaleType=ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(10),dp(10),dp(10),dp(10));scaleType=ImageView.ScaleType.FIT_CENTER;adjustViewBounds=false
             setOnClickListener{if(work?.isActive!=true)action()}
         }
         target.addView(b,LinearLayout.LayoutParams(dp(44),dp(44)).apply{leftMargin=dp(4)})
@@ -371,11 +358,11 @@ class WalletActivity:Activity() {
             orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(16),dp(18))
         }
         outer.addView(head,LinearLayout.LayoutParams(-1,-2))
-        val backButton=Button(this).apply{
+        val backButton=IconLabelButton(this).apply{
             text="";isAllCaps=false;gravity=Gravity.CENTER;includeFontPadding=false
             val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_back)?.mutate()
             arrow?.setBounds(0,0,dp(24),dp(24));arrow?.setTint(surface)
-            setCompoundDrawables(null,arrow,null,null)
+            setContentIcon(arrow,IconPosition.ONLY,0)
             setTextColor(surface);background=rounded(Color.argb(48,255,255,255),24)
             backgroundTintList=null;stateListAnimator=null;setPadding(0,0,0,0)
             minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
@@ -418,7 +405,7 @@ class WalletActivity:Activity() {
             }
             setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(mutedInk,ink)))
             val glyph=getDrawable(icon)?.mutate();glyph?.setBounds(0,0,dp(26),dp(26));glyph?.setTint(green)
-            setCompoundDrawables(glyph,null,null,null);compoundDrawablePadding=dp(16)
+            setContentIcon(glyph,IconPosition.START,dp(16))
             contentDescription=title+". "+subtitle
         }
         return tile
@@ -619,10 +606,10 @@ class WalletActivity:Activity() {
                         addState(intArrayOf(android.R.attr.state_pressed),rounded(mint,24,green))
                         addState(intArrayOf(),rounded(surface,24,green))
                     }
-                    setTextColor(green);setCompoundDrawables(null,null,null,null);text="Zarządzaj środkami"
+                    setTextColor(green);text="Zarządzaj środkami"
                     val glyph=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_transfer)?.mutate()
                     glyph?.setBounds(0,0,dp(20),dp(20));glyph?.setTint(green)
-                    setCompoundDrawablesRelative(glyph,null,null,null);compoundDrawablePadding=dp(8);centerIconLabel(this)
+                    setContentIcon(glyph,IconPosition.START,dp(8))
                     textSize=16f;minHeight=dp(44);minimumHeight=dp(44)
                     layoutParams=LinearLayout.LayoutParams(-2,-2).apply{gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(8);bottomMargin=dp(8)}
                 }
@@ -1033,8 +1020,7 @@ class WalletActivity:Activity() {
         start.minimumHeight=dp(60);start.minHeight=dp(60)
         val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_forward)?.mutate()
         arrow?.setBounds(0,0,dp(22),dp(22));arrow?.setTint(surface)
-        start.setCompoundDrawablesRelative(null,null,arrow,null)
-        start.compoundDrawablePadding=dp(8);centerIconLabel(start)
+        start.setContentIcon(arrow,IconPosition.END,dp(8))
     }
 
     private fun renderSetup(c:SetupConfig?,message:String) {
@@ -1326,11 +1312,11 @@ class WalletActivity:Activity() {
             setPadding(dp(8),dp(12),dp(8),dp(8))
         }
         val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(16),dp(18))}
-        val close=Button(this).apply{
+        val close=IconLabelButton(this).apply{
             text="";isAllCaps=false;gravity=Gravity.CENTER;includeFontPadding=false
             val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_back)?.mutate()
             arrow?.setBounds(0,0,dp(24),dp(24));arrow?.setTint(surface)
-            setCompoundDrawables(null,arrow,null,null);setTextColor(surface)
+            setContentIcon(arrow,IconPosition.ONLY,0);setTextColor(surface)
             background=rounded(Color.argb(48,255,255,255),24);backgroundTintList=null;stateListAnimator=null
             minHeight=0;minimumHeight=0;minWidth=0;minimumWidth=0;setPadding(0,0,0,0)
             contentDescription="Anuluj i wróć";setOnClickListener{dialog.cancel()}

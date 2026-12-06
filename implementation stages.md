@@ -96,3 +96,5 @@ Every implementation PR must update **Implemented** and **To implement** separat
 - PR #38 payment UX follow-up: remove nav elevation, lifecycle-aware discovery pulse and explicit cancellation, typed result screens for delivered/received/pending/cancelled/error, protect pending transfer state and pause sync while result shown. Fixed missing CBOR imports from earlier Android CI. Backend CI previously passed; repeat Android CI and physical two-device/animation checks pending.
 
 - PR #38 CI follow-up: use explicit CborCodec/CBOR byte string and identifier formatting rather than relying on wallet-only helpers. Android CI rerun pending.
+
+- Button icon alignment: native Button with measured icon/label block, fixed spacing, centered stacked/inline/icon-only variants, start-aligned action tiles; removed post-layout padding heuristic. Added geometry regressions; Android CI and physical appearance verification pending.
