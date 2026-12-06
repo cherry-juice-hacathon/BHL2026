@@ -58,8 +58,7 @@ class TrustVerifier(private val config:IssuerConfig) {
             sortedUnique(m[2].array())
             m[2].array().map {
                 val model=ModelProfile(m[0].textValue(),m[1].textValue(),profile(it))
-                if(m.values.size==6) ModelRule(model,m[3].uintValue()==1uL,m[5].uintValue()==1uL,usage(m[4]),m[5].uintValue()==1uL && model in config.qualifiedModels)
-                else ModelRule(model,m[3].uintValue()==1uL,model in config.qualifiedModels)
+                ModelRule(model,m[3].uintValue()==1uL,m[5].uintValue()==1uL,usage(m[4]),m[5].uintValue()==1uL && model in config.qualifiedModels)
             }
         }
         val serials=body[7].array().map {
@@ -67,13 +66,10 @@ class TrustVerifier(private val config:IssuerConfig) {
             require(raw.isNotEmpty() && raw[0]!=0.toByte())
             BigInteger(1,raw)
         }.toSet()
-        val revoked=body[8].array().filter { it.dict().values.size==3 }.map {
-            val m=it.dict();ModelProfile(m[0].textValue(),m[1].textValue(),profile(m[2]))
-        }.toSet()
-        val revokedVariants=body[8].array().filter { it.dict().values.size==4 }.map {
+        val revokedVariants=body[8].array().map {
             val m=it.dict();ModelProfile(m[0].textValue(),m[1].textValue(),profile(m[2])) to usage(m[3])
         }.toSet()
-        val attestation=AttestationPolicy(roots,rules,serials,revoked,config.minOsPatch,
+        val attestation=AttestationPolicy(roots,rules,serials,config.minOsPatch,
             clockSkewMillis=skew.toLong()*1000L,allowExperimental=config.allowExperimental,revokedVariants=revokedVariants)
         val snapshot=ProofTrust(config.networkId,config.issuerSpki,signed,attestation,
             body[9].array().map { it.bytesValue() }.toSet(),body[10].array().map { it.bytesValue() }.toSet(),body[0].uintValue())
