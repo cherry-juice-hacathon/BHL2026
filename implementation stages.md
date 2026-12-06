@@ -86,3 +86,5 @@ Every implementation PR must update **Implemented** and **To implement** separat
 - PoC reset: opt-in destructive admin action with typed confirmation, reauthentication, session/CSRF checks and transactional wipe; monotonic fresh trust and immutable deployment identity retained. CI/browser verification pending. No live reset executed.
 
 - PR #28 wallet home visual refinement against exported 01-portfel: compact profile header, inline balance/currency, two real activity rows, outlined funds action, integrated white navigation footer, operational detail shortcuts, Polish PLN amount labels. Android CI and physical visual parity pending.
+
+- Registration audit (PR #36): authenticated newest-first admin tab, bounded issuer-side challenge and register outcomes, signed/deduplicated Android local profile failure diagnostics, attested versus client-reported identity labels, tests added; CI and physical-device verification pending.
