@@ -445,6 +445,9 @@ test('PayU Sandbox checkout, verified completion and one-time mint are bound to 
  expect(()=>f.issuer.mintChallenge(signed(unpaid,'OTC/MINT-CHALLENGE/v1'))).toThrow('PayU top-up required');
  await expect(service.create(signed(create,'OTC/PAYU-CREATE/v1',kp().privateKey),'127.0.0.1')).rejects.toThrow();
  expect(db.get('SELECT COUNT(*) AS n FROM payu_topups').n).toBe(0);
+ const overLimit=rec(f.network,f.wid,nonce(),20001n);
+ expect(at(await service.create(signed(overLimit,'OTC/PAYU-CREATE/v1'),'127.0.0.1'),2)).toBe('REJECTED');
+ expect(db.get('SELECT COUNT(*) AS n FROM payu_topups').n).toBe(0);
  const started=await service.create(creation,'127.0.0.1');
  expect(at(started,2)).toBe('PENDING');expect(at(started,3)).toBe('https://secure.snd.payu.com/pay/?orderId='+orderId);
  expect(at(await service.create(creation,'127.0.0.1'),2)).toBe('PENDING');expect(createCount).toBe(1);
