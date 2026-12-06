@@ -34,17 +34,17 @@ function fixture(softwareLimit=false,limit:number|null=1,duplicate=false){
  openssl('x509','-in','root.pem','-outform','DER','-out','root.der');const root=readFileSync(join(dir,'root.der'));
  const cfg:Config={network,key:issuerKey.privateKey,spki:pin,database:join(dir,'ledger.sqlite'),adminToken:'mock-only-token-not-for-production',issueBudget:50000n,
  policy:rec(1n,20000n,8n,50000n,262144n,128n,8n,604800n,65536n,86400n),
- attestation:{roots:[root],models:[{brand:'fixture',model:'mock',profile:1,newKeys:true,qualified:true},{brand:'Xiaomi',model:'24129PN74G',profile:1,newKeys:false,qualified:false}],minPatch:202601,allowExperimental:false,skewSeconds:0,mock:true}};
+ attestation:{roots:[root],models:[{brand:'fixture',model:'mock',profile:1,usageLimit:'hardware',newKeys:true,qualified:true},{brand:'fixture',model:'mock',profile:1,usageLimit:'software',newKeys:true,qualified:true},{brand:'Xiaomi',model:'24129PN74G',profile:1,usageLimit:'hardware',newKeys:false,qualified:false}],minPatch:202601,allowExperimental:false,skewSeconds:0,mock:true}};
  db=new LedgerDb(cfg);const issuer=new Issuer(cfg,db),settlement=new Settlement(issuer),wallet=kp(),wp=spki(wallet.publicKey),wid=walletId(wp);
  // Registration uses its own valid disposable attestation, independent of mint tag-405 tests.
  let registrationSerial=100;
- function registrationRequest(owner:ReturnType<typeof kp>,name:string,ch:Buffer,brand='fixture',model='mock',proofChallenge=ch){
+ function registrationRequest(owner:ReturnType<typeof kp>,name:string,ch:Buffer,brand='fixture',model='mock',proofChallenge=ch,usage:'hardware'|'software'='hardware',profile=1){
   const p=spki(owner.publicKey),probe=kp(),probeSpki=spki(probe.publicKey);
   writeFileSync(join(dir,'probe.key'),probe.privateKey.export({format:'pem',type:'pkcs8'}));
   openssl('req','-new','-key','probe.key','-out','probe.csr','-subj','/CN=MOCK registration probe');
   const boot=seq(oct(Buffer.alloc(32)),Buffer.from([1,1,255]),enum0,oct(Buffer.alloc(32)));
-  const hw=seq(tag(1,set(2)),tag(2,integer(3)),tag(3,integer(256)),tag(5,set(4)),tag(10,integer(1)),tag(405,integer(1)),tag(702,integer(0)),tag(704,boot),tag(706,integer(202601)),tag(710,oct(Buffer.from(brand))),tag(717,oct(Buffer.from(model))));
-  const description=seq(integer(300),enum1,integer(300),enum1,oct(proofChallenge),oct(Buffer.alloc(0)),seq(),hw);
+  const hw=seq(tag(1,set(2)),tag(2,integer(3)),tag(3,integer(256)),tag(5,set(4)),tag(10,integer(1)),...(usage==='hardware'?[tag(405,integer(1))]:[]),tag(702,integer(0)),tag(704,boot),tag(706,integer(202601)),tag(710,oct(Buffer.from(brand))),tag(717,oct(Buffer.from(model))));
+  const level=Buffer.from([10,1,profile]);const description=seq(integer(300),level,integer(300),level,oct(proofChallenge),oct(Buffer.alloc(0)),usage==='software'?seq(tag(405,integer(1))):seq(),hw);
   writeFileSync(join(dir,'probe.cnf'),'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n1.3.6.1.4.1.11129.2.1.17=DER:'+description.toString('hex')+'\n');
   openssl('x509','-req','-in','probe.csr','-CA','root.pem','-CAkey','root.key','-set_serial',String(++registrationSerial),'-days','2','-extfile','probe.cnf','-outform','DER','-out','probe.der');
   const body=rec(network,p,name,ch,rec(probeSpki,[readFileSync(join(dir,'probe.der')),root]));
@@ -153,6 +153,25 @@ test('HTTP returns real CBOR and admin rejects unauthenticated access',async()=>
   const denied=await fetch(url+'/v1/wallet/register',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(f.registrationRequest(bad,badName,bc,'Xiaomi','24129PN74G')))});
   expect(denied.status).toBe(400);expect((await denied.json()).code).toBe('MODEL_NOT_QUALIFIED');
   expect(db.get('SELECT * FROM wallets WHERE id=?',walletId(badPk).toString('hex'))).toBeUndefined();
+  const post=(route:string,v:Cbor)=>fetch(url+'/v1/wallet/'+route,{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array(encode(v))});
+  const proof=at(at(f.registrationRequest(bad,badName,bc,'Xiaomi','24129PN74G'),0),4);
+  const diagnostic=rec(f.network,badPk,bc,1n,'MODEL_NOT_QUALIFIED','untrusted-brand','untrusted-model',[proof]);
+  const signed=rec(diagnostic,sign(bad.privateKey,domain('OTC/REGISTER-DIAGNOSTIC/v1',diagnostic)));
+  expect((await post('diagnostic',signed)).status).toBe(201);
+  expect((await post('diagnostic',signed)).status).toBe(201);
+  const local=rec(f.network,badPk,bc,2n,'KEY_GENERATION_FAILED','Xiaomi','24129PN74G',[]);
+  expect((await post('diagnostic',rec(local,sign(bad.privateKey,domain('OTC/REGISTER-DIAGNOSTIC/v1',local))))).status).toBe(201);
+  expect((await post('diagnostic',rec(local,sign(wallet.privateKey,domain('OTC/REGISTER-DIAGNOSTIC/v1',local))))).status).toBe(400);
+  const malformed=await fetch(url+'/v1/wallet/register',{method:'POST',headers:{'content-type':'application/cbor'},body:new Uint8Array([255])});expect(malformed.status).toBe(400);
+  const attempts=db.all('SELECT * FROM registration_attempts ORDER BY id');
+  expect(attempts.map(x=>[x.stage,x.result,x.reason])).toEqual([
+   ['CHALLENGE','SUCCESS','CHALLENGE_ISSUED'],['REGISTER','SUCCESS','REGISTERED'],
+   ['REGISTER','REJECTED','MODEL_NOT_QUALIFIED'],['LOCAL_PROFILE','REJECTED','MODEL_NOT_QUALIFIED'],
+   ['LOCAL_PROFILE','REJECTED','KEY_GENERATION_FAILED'],['REGISTER','REJECTED','INVALID_REQUEST']]);
+  expect(attempts[2]).toMatchObject({brand:'Xiaomi',model:'24129PN74G',profile:1,usage:'hardware',source:'ATTESTED'});
+  expect(attempts[3]).toMatchObject({brand:'Xiaomi',model:'24129PN74G',source:'ATTESTED'});
+  expect(attempts[4]).toMatchObject({profile:2,usage:null,source:'CLIENT_REPORTED'});
+  expect(db.get('SELECT * FROM wallets WHERE id=?',walletId(badPk).toString('hex'))).toBeUndefined();
   expect((await fetch(url+'/v1/admin/summary')).status).toBe(401);
   const summary=await fetch(url+'/v1/admin/summary',{headers:{authorization:'Bearer '+f.issuer.cfg.adminToken}});expect(summary.status).toBe(200);expect((await summary.json()).mode).toBe('MOCK');
  }finally{await app.close();}
@@ -180,34 +199,75 @@ test('web admin password, session, CSRF and audited controls',async()=>{
   const login=await fetch(url+'/admin/api/login',{method:'POST',headers:{'content-type':'application/json','x-unplugpay-admin':'1'},body:JSON.stringify({password:f.issuer.cfg.adminPassword})});
   expect(login.status).toBe(200);const cookie=login.headers.get('set-cookie')!;expect(cookie).toContain('HttpOnly');expect(cookie).toContain('Secure');expect(cookie).toContain('SameSite=Strict');
   const sessionCookie=cookie.split(';')[0],csrf=(await login.json()).csrf;
+  expect((await fetch(url+'/admin/api/data/registration_attempts')).status).toBe(401);
+  f.issuer.logRegistration('REGISTER','REJECTED','MODEL_NOT_LISTED');
+  f.issuer.logRegistration('CHALLENGE','SUCCESS','CHALLENGE_ISSUED');
+  const logPage=await fetch(url+'/admin/api/data/registration_attempts',{headers:{cookie:sessionCookie}});
+  expect(logPage.status).toBe(200);const logRows=await logPage.json();
+  expect(logRows.map((x:any)=>x.reason)).toEqual(['CHALLENGE_ISSUED','MODEL_NOT_LISTED']);
+  const older=await fetch(url+'/admin/api/data/registration_attempts?after='+logRows[0].id,{headers:{cookie:sessionCookie}});
+  expect((await older.json()).map((x:any)=>x.reason)).toEqual(['MODEL_NOT_LISTED']);
+
   const action=(body:unknown,token=csrf)=>fetch(url+'/admin/api/action',{method:'POST',headers:{cookie:sessionCookie,'content-type':'application/json','x-csrf-token':token},body:JSON.stringify(body)});
   expect((await action({action:'issuance',paused:true,budget:'10000'},'invalid')).status).toBe(403);
   expect(f.issuer.issuancePaused()).toBe(false);
   expect((await action({action:'issuance',paused:true,budget:'10000'})).status).toBe(200);
   expect(f.issuer.issuancePaused()).toBe(true);expect(f.issuer.issuanceBudget()).toBe(10000n);
   expect((await action({action:'issuance',paused:false,budget:'50001'})).status).toBe(400);
-  const model=f.issuer.cfg.attestation.models[0];const version=db.get('SELECT MAX(version) AS n FROM trust').n;
-  expect((await action({action:'model_keys',brand:model.brand,model:model.model,profile:model.profile,enabled:false})).status).toBe(200);
-  expect(f.issuer.newKeys(model)).toBe(false);
-  expect((await action({action:'model_keys',brand:model.brand,model:model.model,profile:model.profile,enabled:true})).status).toBe(200);
-  expect(f.issuer.newKeys(model)).toBe(true);expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(version+2);
+  const model=f.issuer.cfg.attestation.models[0],hardware={brand:model.brand,model:model.model,profile:model.profile,usageLimit:'hardware'};const version=db.get('SELECT MAX(version) AS n FROM trust').n;
+  const hw=()=>f.issuer.modelVariants().find(m=>m.brand===model.brand&&m.model===model.model&&m.profile===model.profile&&m.usageLimit==='hardware')!;
+  const sw=()=>f.issuer.modelVariants().find(m=>m.brand===model.brand&&m.model===model.model&&m.profile===model.profile&&m.usageLimit==='software')!;
+  expect((await action({action:'variant_save',...hardware,enabled:false})).status).toBe(200);
+  expect(hw().newKeys).toBe(false);expect(sw().newKeys).toBe(true);
+  expect((await action({action:'variant_save',...hardware,enabled:true})).status).toBe(200);
+  expect(hw().newKeys).toBe(true);expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(version+2);
   expect((await action({action:'revoke',kind:'wallet',wallet:f.wid.toString('hex')})).status).toBe(200);
   expect(db.get('SELECT revoked FROM wallets WHERE id=?',f.wid.toString('hex')).revoked).toBe(1);
   expect(db.get("SELECT COUNT(*) AS n FROM outbox WHERE kind='ADMIN_ACTION'").n).toBe(3);
-  const fresh={brand:'samsung',model:'SM-S911B',profile:1};
-  expect((await action({action:'model_save',...fresh,qualified:true,enabled:true},'invalid')).status).toBe(403);
-  expect((await action({action:'model_save',...fresh,qualified:true,enabled:true})).status).toBe(200);
-  const added=f.issuer.models().find(m=>m.brand===fresh.brand&&m.model===fresh.model&&m.profile===fresh.profile)!;
-  expect(added.qualified).toBe(true);expect(f.issuer.newKeys(added)).toBe(true);
-  const listed=await fetch(url+'/admin/api/data/models',{headers:{cookie:sessionCookie}});expect((await listed.json()).some((m:any)=>m.brand==='samsung'&&m.newKeys)).toBe(true);
-  expect((await action({action:'model_archive',...fresh})).status).toBe(200);
-  const archived=f.issuer.models().find(m=>m.brand===fresh.brand)!;expect(f.issuer.modelArchived(archived)).toBe(true);expect(f.issuer.newKeys(archived)).toBe(false);expect(archived.qualified).toBe(true);
-  expect((await action({action:'model_save',...fresh,qualified:false,enabled:true})).status).toBe(400);
-  expect((await action({action:'model_save',...fresh,qualified:true,enabled:true})).status).toBe(200);
-  const restored=f.issuer.models().find(m=>m.brand===fresh.brand)!;expect(f.issuer.modelArchived(restored)).toBe(false);expect(f.issuer.newKeys(restored)).toBe(true);
-  const reopened=new Issuer(f.issuer.cfg,db);expect(reopened.models().some(m=>m.brand===fresh.brand)).toBe(true);
-  expect((await action({action:'revoke',kind:'model',...fresh})).status).toBe(200);
+  const fresh={brand:'samsung',model:'SM-S911B',profile:1,usageLimit:'hardware'};
+  expect((await action({action:'variant_save',...fresh,enabled:true},'invalid')).status).toBe(403);
+  expect((await action({action:'variant_save',...fresh,enabled:true})).status).toBe(200);
+  const find=()=>f.issuer.modelVariants().find(m=>m.brand===fresh.brand&&m.model===fresh.model&&m.profile===fresh.profile&&m.usageLimit===fresh.usageLimit)!;
+  expect(find().qualified).toBe(true);expect(find().newKeys).toBe(true);
+  expect(f.issuer.modelVariants().filter(m=>m.brand===fresh.brand)).toHaveLength(1);
+  const listed=await fetch(url+'/admin/api/data/models',{headers:{cookie:sessionCookie}});expect((await listed.json()).some((m:any)=>m.brand==='samsung'&&m.newKeys&&m.usageLimit==='hardware')).toBe(true);
+  expect((await action({action:'variant_archive',...fresh})).status).toBe(200);
+  expect(find().archived).toBe(true);expect(find().newKeys).toBe(false);expect(find().qualified).toBe(true);
+  expect((await action({action:'variant_save',...fresh,usageLimit:undefined,enabled:true})).status).toBe(400);
   expect((await action({action:'model_save',...fresh,qualified:true,enabled:true})).status).toBe(400);
+  expect((await action({action:'variant_save',...fresh,enabled:true})).status).toBe(200);
+  expect(find().archived).toBe(false);expect(find().newKeys).toBe(true);
+  const reopened=new Issuer(f.issuer.cfg,db);expect(reopened.modelVariants().some(m=>m.brand===fresh.brand)).toBe(true);
+  expect((await action({action:'variant_save',...fresh,usageLimit:'software',enabled:true})).status).toBe(200);
+  expect((await action({action:'revoke',kind:'model',...fresh})).status).toBe(200);
+  expect(find().revoked).toBe(true);
+  expect(f.issuer.modelVariants().find(m=>m.brand===fresh.brand&&m.usageLimit==='software')?.newKeys).toBe(true);
+  expect((await action({action:'variant_save',...fresh,enabled:true})).status).toBe(400);
+  // Permanent revocation cannot be erased by deleting and recreating the profile.
+  const rejected=await action({action:'variant_delete',...fresh});expect(rejected.status).toBe(409);expect((await rejected.json()).reason).toBe('REVOKED');
+  expect((await action({action:'variant_delete',...hardware})).status).toBe(409);
+  const unused={brand:'unused',model:'typo',profile:2,usageLimit:'hardware'};
+  const sibling={...unused,usageLimit:'software'};
+  expect((await action({action:'variant_save',...unused,enabled:true})).status).toBe(200);
+  expect((await action({action:'variant_save',...sibling,enabled:true})).status).toBe(200);
+  const modelsBefore=await (await fetch(url+'/admin/api/data/models',{headers:{cookie:sessionCookie}})).json();
+  expect(modelsBefore.find((m:any)=>m.brand==='unused'&&m.usageLimit==='hardware').deleteBlock).toBeNull();
+  const beforeDelete=db.get('SELECT MAX(version) AS n FROM trust').n;
+  expect((await action({action:'variant_delete',...unused},'invalid')).status).toBe(403);
+  expect((await action({action:'variant_delete',...unused})).status).toBe(200);
+  expect(f.issuer.modelVariants().some(m=>m.brand==='unused'&&m.usageLimit==='hardware')).toBe(false);
+  expect(f.issuer.modelVariants().some(m=>m.brand==='unused'&&m.usageLimit==='software')).toBe(true);
+  expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(beforeDelete+1);
+  expect(arr(at(at(decode(f.issuer.trust()),0),6)).some(x=>at(x,0)==='unused'&&uint(at(x,4))===1n)).toBe(false);
+  expect((await action({action:'variant_delete',...unused})).status).toBe(409);
+  // Registration alone permanently protects a variant even with zero minted coins.
+  const owner=kp(),ownerPk=spki(owner.publicKey),name='registered only',ch=bin(at(f.issuer.registrationChallenge(rec(f.network,ownerPk,name)),0));
+  const req=f.registrationRequest(owner,name,ch,sibling.brand,sibling.model,ch,'software',2);
+  f.issuer.register(req);f.issuer.register(req);
+  expect(db.get('SELECT COUNT(*) AS n FROM variant_registrations WHERE brand=?','unused').n).toBe(1);
+  db.run('DELETE FROM registration WHERE challenge=?',ch.toString('hex'));
+  const registeredDelete=await action({action:'variant_delete',...sibling});
+  expect(registeredDelete.status).toBe(409);expect((await registeredDelete.json()).reason).toBe('REGISTERED');
   const wallet=f.wid.toString('hex'),coin=f.cid.toString('hex');
   expect((await action({action:'wallet_budget',wallet,budget:'0'})).status).toBe(200);expect(f.issuer.walletBudget(wallet)).toBe(0n);
   expect((await action({action:'wallet_budget',wallet,budget:null})).status).toBe(200);expect(f.issuer.walletBudget(wallet)).toBe(10000n);
@@ -238,7 +298,7 @@ test('demo reset requires opt-in, authenticated session, CSRF, explicit phrase a
  const previous=db.get('SELECT MAX(version) AS n FROM trust').n,meta=db.all('SELECT * FROM meta ORDER BY k');
  const res=await reset();expect(res.status).toBe(200);expect((await res.json()).trustVersion).toBe(previous+1);
  for(const row of db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")){if(['meta','trust','outbox','policies'].includes(row.name))continue;expect(db.get('SELECT COUNT(*) AS n FROM '+row.name).n).toBe(0);}
- expect(db.all('SELECT * FROM meta ORDER BY k')).toEqual(meta);expect(db.get('SELECT COUNT(*) AS n FROM trust').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM outbox').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM policies').n).toBe(1);expect(f.issuer.models()).toEqual(cfg.attestation.models);expect(f.issuer.issuancePaused()).toBe(false);expect(db.get('SELECT COUNT(*) AS n FROM nodes').n).toBe(0);
+ expect(db.all('SELECT * FROM meta ORDER BY k')).toEqual(meta);expect(db.get('SELECT COUNT(*) AS n FROM trust').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM outbox').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM policies').n).toBe(1);expect(f.issuer.modelVariants()).toEqual(cfg.attestation.models.map(m=>({...m,archived:false,revoked:false})));expect(f.issuer.issuancePaused()).toBe(false);expect(db.get('SELECT COUNT(*) AS n FROM nodes').n).toBe(0);
  }finally{await app.close();}
 },30000);
 
@@ -280,11 +340,61 @@ test('registration rejects absent, unqualified, disabled, revoked and invalid ch
  reject('MODEL_NOT_LISTED','unknown','unknown');
  reject('MODEL_NOT_QUALIFIED','Xiaomi','24129PN74G');
  reject('ATTESTATION_INVALID','fixture','mock',true);
- db.run('INSERT INTO disabled_models VALUES(?,?,?)','fixture','mock',1);
+ db.run('INSERT INTO model_variants VALUES(?,?,?,?,1,0,0,0)','fixture','mock',1,'hardware');
  reject('NEW_KEYS_DISABLED','fixture','mock');
- db.run('INSERT INTO revoked_models VALUES(?,?,?)','fixture','mock',1);
+ db.run('UPDATE model_variants SET revoked=1 WHERE brand=? AND model=? AND profile=? AND usage=?','fixture','mock',1,'hardware');
  reject('MODEL_REVOKED','fixture','mock');
  const w=kp(),p=spki(w.publicKey),ch=bin(at(f.issuer.registrationChallenge(rec(f.network,p,'legacy')),0));
  expect(()=>f.issuer.register(rec(f.network,p,'legacy',ch,sign(w.privateKey,domain('OTC/REGISTER/v1',ch,p))))).toThrow('ATTESTATION_REQUIRED');
  expect(db.get('SELECT COUNT(*) AS n FROM wallets').n).toBe(1);
+},30000);
+
+test('all four registration and mint combinations use the exact signed 405 mode and profile',()=>{
+ const f=fixture(),brand='selective',model='test';
+ const set=(profile:number,usage:string,enabled:boolean)=>db.run('INSERT INTO model_variants(brand,model,profile,usage,qualified,new_keys,archived,revoked) VALUES(?,?,?,?,1,?,0,0)',brand,model,profile,usage,Number(enabled));
+ set(1,'hardware',true);set(1,'software',false);set(2,'hardware',false);set(2,'software',false);
+ db.tx(()=>f.issuer.publishTrust());
+ const rules=arr(at(at(decode(f.issuer.trust()),0),6)).filter(x=>at(x,0)===brand);
+ expect(rules).toHaveLength(4);
+ expect(rules.filter(x=>uint(at(x,3))===1n)).toHaveLength(1);
+ for(const profile of [1,2])for(const usage of ['hardware','software'] as const){
+  const w=kp(),pk=spki(w.publicKey),name='selective probe',ch=bin(at(f.issuer.registrationChallenge(rec(f.network,pk,name)),0));
+  const reg=f.registrationRequest(w,name,ch,brand,model,ch,usage,profile);
+  const allowed=profile===1&&usage==='hardware';
+  if(allowed)expect(f.issuer.walletCert(at(f.issuer.register(reg),0))).toBe(walletId(pk).toString('hex'));
+  else{expect(()=>f.issuer.register(reg)).toThrow('NEW_KEYS_DISABLED');expect(db.get('SELECT id FROM wallets WHERE id=?',walletId(pk).toString('hex'))).toBeUndefined();}
+  const rid=nonce(),amount=100n,cb=rec(f.network,f.wid,rid,amount);
+  const mc=bin(at(f.issuer.mintChallenge(rec(cb,sign(f.wallet.privateKey,domain('OTC/MINT-CHALLENGE/v1',cb)),f.cert)),1));
+  const evidence=at(at(f.registrationRequest(f.wallet,'mint probe',mc,brand,model,mc,usage,profile),0),4);
+  const pub=bin(at(evidence,0),1,512),chain=arr(at(evidence,1)).map(x=>bin(x,1,32768)),hashes=chain.map(sha);
+  const proof=rec(pub,hashes,mc),pid=id(names.proof,proof),bb=rec(1n,f.network,pub,pid,f.wid,mc);
+  const tab=(v:[Buffer,Cbor][] = [])=>table(new Map(v.map(([k,x])=>[k.toString('hex'),x])));
+  const fragment=rec(tab(),tab(),tab(),tab([[pid,proof]]),tab(chain.map((x,i)=>[hashes[i],x])),tab([[pid,rec(bb,sign(f.wallet.privateKey,domain('OTC/BIND/v1',bb)))]]),tab([[f.wid,f.cert]]),tab());
+  const body=rec(f.network,f.wid,rid,amount,mc,rec(amount,pub,pid,f.wid),encode(fragment),f.cert);
+  const mint=rec(body,sign(f.wallet.privateKey,domain('OTC/MINT-REQUEST/v1',body)));
+  if(allowed)expect(bin(at(f.issuer.mint(mint),0))).toHaveLength(32);
+  else expect(()=>f.issuer.mint(mint)).toThrow('NEW_KEYS_DISABLED');
+ }
+ expect(db.get('SELECT COUNT(*) AS n FROM wallets').n).toBe(2);
+ expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(2);
+},30000);
+
+test('rejects a database with grouped device permissions without deleting financial records',()=>{
+ const f=fixture(),previous=db.get('SELECT MAX(version) AS n FROM trust').n;
+ db.sql.exec('CREATE TABLE managed_models(brand TEXT)');
+ expect(()=>new LedgerDb(f.issuer.cfg)).toThrow('Old grouped device-policy database');
+ expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(1);
+ expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(previous);
+},30000);
+
+test('historical coin reference blocks deletion independently of registration',()=>{
+ const f=fixture(),m={brand:'coin-only',model:'fixture',profile:1,usageLimit:'hardware' as const};
+ db.run('INSERT INTO model_variants VALUES(?,?,?,?,1,1,0,0)',m.brand,m.model,m.profile,m.usageLimit);
+ expect(f.issuer.variantDeleteBlock(m)).toBeNull();
+ // Isolate the ledger reference check from registration; existing coin rows are retained after spending.
+ const original=db.get('SELECT hardware FROM coins WHERE id=?',f.cid.toString('hex'));
+ db.run('UPDATE coins SET hardware=? WHERE id=?',JSON.stringify({...JSON.parse(original.hardware),...m}),f.cid.toString('hex'));
+ expect(f.issuer.variantDeleteBlock(m)).toBe('COINS');
+ expect(db.get('SELECT COUNT(*) AS n FROM variant_registrations WHERE brand=?',m.brand).n).toBe(0);
+ expect(f.issuer.variantDeleteBlock({...m,usageLimit:'software'})).toBe('NOT_FOUND');
 },30000);
