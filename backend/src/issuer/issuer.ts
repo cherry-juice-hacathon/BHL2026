@@ -21,6 +21,20 @@ export class Issuer{
   }
   return [...rules.values()];
  }
+ /** Deletion is for unused, panel-managed variants only. Offline, unsynchronized evidence is not observable here. */
+ variantDeleteBlock(m:Pick<ModelRule,'brand'|'model'|'profile'|'usageLimit'>):'CONFIGURED'|'REVOKED'|'REGISTERED'|'COINS'|'NOT_FOUND'|null{
+  const args=[m.brand,m.model,m.profile,m.usageLimit] as const;
+  if(this.cfg.attestation.models.some(x=>x.brand===m.brand&&x.model===m.model&&x.profile===m.profile&&x.usageLimit===m.usageLimit))return 'CONFIGURED';
+  const row=this.db.get('SELECT revoked FROM model_variants WHERE brand=? AND model=? AND profile=? AND usage=?',...args);
+  if(!row)return 'NOT_FOUND';
+  if(row.revoked)return 'REVOKED';
+  if(this.db.get('SELECT 1 FROM variant_registrations WHERE brand=? AND model=? AND profile=? AND usage=? LIMIT 1',...args))return 'REGISTERED';
+  if(this.db.get("SELECT 1 FROM coins WHERE json_extract(hardware,'$.brand')=? AND json_extract(hardware,'$.model')=? AND json_extract(hardware,'$.profile')=? AND json_extract(hardware,'$.usageLimit')=? LIMIT 1",...args))return 'COINS';
+  return null;
+ }
+ private recordVariantRegistration(wallet:string,h:Hardware){
+  this.db.run('INSERT OR IGNORE INTO variant_registrations(wallet,brand,model,profile,usage) VALUES(?,?,?,?,?)',wallet,h.brand,h.model,h.profile,h.usageLimit);
+ }
  walletBudget(wallet:string){const cap=this.issuanceBudget(),v=this.db.get('SELECT budget FROM wallet_limits WHERE wallet=?',wallet)?.budget;return v===undefined||BigInt(v)>cap?cap:BigInt(v);}
  issuancePaused(){return this.db.get("SELECT v FROM admin_settings WHERE k='issuance_paused'")?.v==='1';}
  issuanceBudget(){const v=this.db.get("SELECT v FROM admin_settings WHERE k='issuance_budget'")?.v;return v===undefined||BigInt(v)>this.cfg.issueBudget?this.cfg.issueBudget:BigInt(v);}
@@ -35,7 +49,7 @@ export class Issuer{
  /** Demo only: keep trust version monotonic so old clients cannot roll back their trust cache. */
  resetDemo(){
   check(this.cfg.allowDemoReset===true,'Demo reset disabled');
-  const tables=['wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','model_variants','admin_notes','wallet_limits','admin_settings','revoked_serials','outbox','chunks','reports','issuance'] as const;
+  const tables=['variant_registrations','wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','model_variants','admin_notes','wallet_limits','admin_settings','revoked_serials','outbox','chunks','reports','issuance'] as const;
   this.db.sql.exec('PRAGMA secure_delete=ON');
   const version=this.db.tx(()=>{
    const actual=this.db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'meta'").map(x=>x.name).sort();
@@ -73,10 +87,10 @@ export class Issuer{
  return this.db.tx(()=>{const ch=this.db.get('SELECT * FROM registration WHERE challenge=?',c.toString('hex'));check(ch&&bytes(ch.spki).equals(p)&&ch.name===n&&ch.expires>=now(),'Invalid challenge');const [key,chain]=fields(evidence,2);
  const certs=arr(chain,2,32).map(x=>bin(x,1,32768)),hashes=certs.map(sha);
  const proof=rec(bin(key,1,512),hashes,c);
- this.freshAttestation(proof,new Map(hashes.map((h,i)=>[h.toString('hex'),certs[i]])),c);
+ const hardware=this.freshAttestation(proof,new Map(hashes.map((h,i)=>[h.toString('hex'),certs[i]])),c);
  const old=this.db.get('SELECT * FROM wallets WHERE id=?',wid);
- if(old){check(!old.revoked&&old.name===n&&bytes(old.spki).equals(p));return rec(decode(bytes(old.cert)),this.trust());}
- check(!ch.used);const body=rec(1n,this.network,p,1n,n);const cert=rec(...fields(body,5),sign(this.cfg.key,domain('OTC/WALLET-CERT/v1',body)));this.db.run('INSERT INTO wallets(id,spki,cert,name) VALUES(?,?,?,?)',wid,p,encode(cert),n);this.db.run('UPDATE registration SET used=1 WHERE challenge=?',c.toString('hex'));return rec(cert,this.trust());});}
+ if(old){check(!old.revoked&&old.name===n&&bytes(old.spki).equals(p));this.recordVariantRegistration(wid,hardware);return rec(decode(bytes(old.cert)),this.trust());}
+ check(!ch.used);const body=rec(1n,this.network,p,1n,n);const cert=rec(...fields(body,5),sign(this.cfg.key,domain('OTC/WALLET-CERT/v1',body)));this.db.run('INSERT INTO wallets(id,spki,cert,name) VALUES(?,?,?,?)',wid,p,encode(cert),n);this.recordVariantRegistration(wid,hardware);this.db.run('UPDATE registration SET used=1 WHERE challenge=?',c.toString('hex'));return rec(cert,this.trust());});}
  mintChallenge(v:Cbor){const [body,sig,cert]=fields(v,3),[net,wallet,request,amount]=fields(body,4);check(bin(net).equals(this.network));const a=uint(amount,true);check(a<=uint(at(this.cfg.policy,1)));const rid=hex(request);
  verify(bin(at(cert,2),1,512),domain('OTC/MINT-CHALLENGE/v1',body),bin(sig,8,72));
  return this.db.tx(()=>{const w=this.registered(cert);check(hex(wallet)===w);const old=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);if(old){check(old.amount===a.toString()&&(old.result||old.expires>=now()));return rec(bin(request),bytes(old.challenge));}
