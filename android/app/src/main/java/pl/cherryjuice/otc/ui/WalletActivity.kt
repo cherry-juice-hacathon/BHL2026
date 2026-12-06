@@ -70,6 +70,15 @@ class WalletActivity:Activity() {
         setColors(intArrayOf(Color.rgb(4,40,34),Color.rgb(6,58,45),Color.rgb(11,130,70)),floatArrayOf(0f,.62f,1f))
     }
     private var light=false
+    private val sheetTargets=java.util.WeakHashMap<LinearLayout,Boolean>()
+    private fun isLightTarget(target:LinearLayout):Boolean {
+        var current:android.view.View?=target
+        while(current!=null) {
+            if(current is LinearLayout && sheetTargets.containsKey(current))return true
+            current=current.parent as? android.view.View
+        }
+        return light
+    }
     private val uiTextColor get()=if(light)ink else Color.WHITE
     private val muted get()=if(light)Color.rgb(67,85,77) else pale
     private enum class Step { WELCOME, HARDWARE, PROFILE, SECURITY, ISSUER }
@@ -140,7 +149,7 @@ class WalletActivity:Activity() {
             orientation=LinearLayout.VERTICAL
             background=if(light)rounded(lightBg,0) else brandGradient()
         }
-        val scroll=ScrollView(this).apply {isFillViewport=true;addView(root)}
+        val scroll=ScrollView(this).apply {isFillViewport=true;isVerticalScrollBarEnabled=false;addView(root)}
         shell.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         setContentView(shell)
         val mask=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -195,16 +204,17 @@ class WalletActivity:Activity() {
         text=label;isAllCaps=false;textSize=18f;minimumHeight=dp(56);minHeight=dp(56)
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         backgroundTintList=null;stateListAnimator=null
-        val whiteAction=secondary&&(light||weight>0f&&label=="Odbierz")
+        val onLight=isLightTarget(target)
+        val whiteAction=secondary&&(onLight||weight>0f&&label=="Odbierz")
         val enabledBg=if(whiteAction)surface else if(secondary)darkCard else primary
         val enabledFg=if(whiteAction)ink else Color.WHITE
         background=StateListDrawable().apply {
-            addState(intArrayOf(-android.R.attr.state_enabled),rounded(if(light)Color.rgb(223,233,225) else Color.rgb(40,91,67),28))
+            addState(intArrayOf(-android.R.attr.state_enabled),rounded(if(onLight)Color.rgb(223,233,225) else Color.rgb(40,91,67),28))
             addState(intArrayOf(android.R.attr.state_pressed),rounded(Color.rgb(6,90,38),28))
             addState(intArrayOf(),rounded(enabledBg,28,if(secondary&&!whiteAction)Color.rgb(103,158,121) else null))
         }
         setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
-            intArrayOf(if(light)Color.rgb(67,85,77) else pale,Color.WHITE,enabledFg)))
+            intArrayOf(if(onLight)Color.rgb(67,85,77) else pale,Color.WHITE,enabledFg)))
         setPadding(dp(12),dp(10),dp(12),dp(10));setOnClickListener{action()}
         actionIcon(label)?.let { res ->
             val drawable=getDrawable(res)?.mutate()
@@ -221,11 +231,11 @@ class WalletActivity:Activity() {
         buttons.add(this)
     }
     private fun actionIcon(label:String):Int?=when(label) {
-        "Zapłać" -> pl.cherryjuice.otc.R.drawable.ic_send
-        "Odbierz" -> pl.cherryjuice.otc.R.drawable.ic_receive
-        "Zarządzaj środkami" -> pl.cherryjuice.otc.R.drawable.ic_transfer
-        "Bezpieczeństwo" -> pl.cherryjuice.otc.R.drawable.ic_shield
-        "Rozlicz", "Odśwież saldo", "Odśwież historię" -> pl.cherryjuice.otc.R.drawable.ic_refresh
+        "Zapłać" -> pl.cherryjuice.otc.debug.R.drawable.ic_send
+        "Odbierz" -> pl.cherryjuice.otc.debug.R.drawable.ic_receive
+        "Zarządzaj środkami" -> pl.cherryjuice.otc.debug.R.drawable.ic_transfer
+        "Bezpieczeństwo" -> pl.cherryjuice.otc.debug.R.drawable.ic_shield
+        "Rozlicz", "Odśwież saldo", "Odśwież historię" -> pl.cherryjuice.otc.debug.R.drawable.ic_refresh
         else -> null
     }
     private fun heading(title:String,subtitle:String) {
@@ -248,9 +258,9 @@ class WalletActivity:Activity() {
         shell.addView(nav,LinearLayout.LayoutParams(-1,-2).apply {
             leftMargin=dp(16);rightMargin=dp(16);bottomMargin=dp(8)
         })
-        listOf(Triple(Page.HOME,"Portfel",pl.cherryjuice.otc.R.drawable.ic_home),
-            Triple(Page.HISTORY,"Historia",pl.cherryjuice.otc.R.drawable.ic_history),
-            Triple(Page.PAYMENTS,"Płatności",pl.cherryjuice.otc.R.drawable.ic_transfer)).forEach { (dest,label,icon) ->
+        listOf(Triple(Page.HOME,"Portfel",pl.cherryjuice.otc.debug.R.drawable.ic_home),
+            Triple(Page.HISTORY,"Historia",pl.cherryjuice.otc.debug.R.drawable.ic_history),
+            Triple(Page.PAYMENTS,"Płatności",pl.cherryjuice.otc.debug.R.drawable.ic_transfer)).forEach { (dest,label,icon) ->
             val selected=page==dest
             val tab=Button(this).apply {
                 text=label;isAllCaps=false;textSize=12f;gravity=Gravity.CENTER
@@ -926,17 +936,19 @@ class WalletActivity:Activity() {
         val dialog=Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val frame=LinearLayout(this).apply {
-            orientation=LinearLayout.VERTICAL;background=brandGradient()
+            orientation=LinearLayout.VERTICAL;background=rounded(lightBg,0)
             setPadding(dp(20),dp(12),dp(20),dp(12))
         }
         val body=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
         val scroll=ScrollView(this).apply {isFillViewport=true;addView(body)}
         val footer=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+        sheetTargets[body]=true;sheetTargets[footer]=true
         frame.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         frame.addView(footer,LinearLayout.LayoutParams(-1,-2))
         dialog.setContentView(frame)
         dialog.window?.apply {
-            setBackgroundDrawable(ColorDrawable(forest));setDecorFitsSystemWindows(false)
+            setBackgroundDrawable(ColorDrawable(lightBg));setDecorFitsSystemWindows(false)
+            insetsController?.setSystemBarsAppearance(WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS)
         }
         frame.setOnApplyWindowInsetsListener { view,insets ->
             val bars=insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -955,11 +967,11 @@ class WalletActivity:Activity() {
         suspendCancellableCoroutine { c ->
             val sheet=paymentSheet()
             fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
-            text("Połącz telefony",30f,Color.WHITE,sheet.body,true)
-            text("Porównaj kod na obu ekranach.",18f,pale,sheet.body)
-            val card=panel(sheet.body)
-            text(token,40f,Color.WHITE,card,true,true)
-            text("Ten kod potwierdza połączenie, a nie płatność. Kontynuuj wyłącznie przy identycznych kodach.",18f,pale,sheet.body)
+            text("Połącz telefony",30f,ink,sheet.body,true)
+            text("Porównaj kod na obu ekranach.",18f,mutedInk,sheet.body)
+            val card=panel(sheet.body).apply {background=rounded(surface,36)}
+            text(token,40f,ink,card,true,true)
+            text("Ten kod potwierdza połączenie, a nie płatność. Kontynuuj wyłącznie przy identycznych kodach.",18f,mutedInk,sheet.body)
             button("Kody identyczne",target=sheet.footer){finish(true)}
             button("Kody różne / anuluj",true,sheet.footer){finish(false)}
             sheet.dialog.setOnCancelListener{if(c.isActive)c.resume(false)}
@@ -971,16 +983,16 @@ class WalletActivity:Activity() {
         suspendCancellableCoroutine { c ->
             val sheet=paymentSheet()
             fun finish(ok:Boolean) { if(c.isActive)c.resume(ok);sheet.dialog.dismiss() }
-            text("Potwierdź płatność",30f,Color.WHITE,sheet.body,true)
-            val card=panel(sheet.body)
-            text("Kwota",16f,pale,card)
-            text(format(amount)+" OTC",36f,Color.WHITE,card,true)
-            text("Odbiorca: "+name,20f,Color.WHITE,card,true)
-            text("Kod połączenia: "+(connectionToken?:"—"),18f,pale,card)
-            text("Reszta z wybranych monet: "+format(change)+" OTC",18f,pale,card)
-            text("Przewidywane saldo po płatności: "+(remaining?.let{format(it)+" OTC"}?:"nieznane"),18f,pale,card)
-            text("Sprawdź odbiorcę, kwotę i wcześniej porównany kod. Płatność jest nieodwracalna. System poprosi o autoryzację podpisu.",18f,pale,sheet.body)
-            text("Anulowanie teraz nie tworzy podpisu płatności.",18f,Color.rgb(255,202,127),sheet.body,true)
+            text("Potwierdź płatność",30f,ink,sheet.body,true)
+            val card=panel(sheet.body).apply {background=rounded(surface,36)}
+            text("Kwota",16f,mutedInk,card)
+            text(format(amount)+" OTC",36f,ink,card,true)
+            text("Odbiorca: "+name,20f,ink,card,true)
+            text("Kod połączenia: "+(connectionToken?:"—"),18f,mutedInk,card)
+            text("Reszta z wybranych monet: "+format(change)+" OTC",18f,mutedInk,card)
+            text("Przewidywane saldo po płatności: "+(remaining?.let{format(it)+" OTC"}?:"nieznane"),18f,mutedInk,card)
+            text("Sprawdź odbiorcę, kwotę i wcześniej porównany kod. Płatność jest nieodwracalna. System poprosi o autoryzację podpisu.",18f,mutedInk,sheet.body)
+            text("Anulowanie teraz nie tworzy podpisu płatności.",18f,amber,sheet.body,true)
             button("Potwierdź i zapłać",target=sheet.footer){finish(true)}
             button("Anuluj przed podpisem",true,sheet.footer){finish(false)}
             sheet.dialog.setOnCancelListener{if(c.isActive)c.resume(false)}
@@ -993,10 +1005,10 @@ class WalletActivity:Activity() {
             val sheet=paymentSheet()
             var raw="0"
             fun finish(value:ULong?) {if(c.isActive)c.resume(value);sheet.dialog.dismiss()}
-            text(title,30f,Color.WHITE,sheet.body,true)
-            val display=text("0 OTC",36f,Color.WHITE,sheet.body,true,true)
-            text("Limit: "+format(limit)+" OTC",16f,pale,sheet.body,center=true)
-            val error=text("Podaj dodatnią kwotę.",16f,Color.rgb(255,202,127),sheet.body)
+            text(title,30f,ink,sheet.body,true)
+            val display=text("0 OTC",36f,ink,sheet.body,true,true)
+            text("Limit: "+format(limit)+" OTC",16f,mutedInk,sheet.body,center=true)
+            val error=text("Podaj dodatnią kwotę.",16f,amber,sheet.body)
             error.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
             val confirm=button("Potwierdź kwotę",target=sheet.footer){
                 val value=runCatching{parseAmount(raw.trimEnd(','))}.getOrNull()
