@@ -15,6 +15,7 @@ ENV NODE_ENV=production PORT=3000 OTC_DB=/data/ledger.sqlite
 WORKDIR /app
 COPY --from=build --chown=node:node /app/backend/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/backend/dist ./dist
+COPY --from=build --chown=node:node /app/backend/admin-web ./admin-web
 COPY --from=build --chown=node:node /app/backend/package.json ./package.json
 RUN mkdir -p /data && chown node:node /data
 USER node

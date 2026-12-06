@@ -14,6 +14,7 @@ import {raw,json} from 'express';
 import {IssuerController} from '../issuer/issuer.controller';
 import {SettlementController} from './settlement.controller';
 import {AdminController} from '../admin/admin.controller';
+import {AdminWebController} from '../admin/admin-web.controller';
 const kp=()=>generateKeyPairSync('ec',{namedCurve:'prime256v1'});
 const spki=(k:KeyObject)=>k.export({format:'der',type:'spki'}) as Buffer;
 const tlv=(tag:Buffer|number,body:Buffer)=>Buffer.concat([typeof tag==='number'?Buffer.from([tag]):tag,body.length<128?Buffer.from([body.length]):body.length<256?Buffer.from([0x81,body.length]):Buffer.from([0x82,body.length>>8,body.length&255]),body]);
@@ -147,3 +148,35 @@ test('HTTP returns real CBOR and admin rejects unauthenticated access',async()=>
  test.each([[true,2,false],[false,null,false],[true,1,true]] as [boolean,number|null,boolean][])('invalid 405 rejects mint (%s,%s,%s)',(software,limit,duplicate)=>{
  expect(()=>fixture(software,limit,duplicate)).toThrow();
  },30000);
+
+test('web admin password, session, CSRF and audited controls',async()=>{
+ const f=fixture();f.issuer.cfg.adminPassword='separate-test-password-123';
+ const module=await Test.createTestingModule({controllers:[AdminWebController,AdminController],providers:[{provide:Issuer,useValue:f.issuer}]}).compile();
+ const app=module.createNestApplication({bodyParser:false,logger:false});
+ app.use(json({type:'application/json',limit:'16kb'}));
+ try{
+  await app.listen(0,'127.0.0.1');const url=await app.getUrl();
+  const home=await fetch(url+'/admin');expect(home.status).toBe(200);expect(await home.text()).toContain('UnplugPay');expect(home.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+  expect((await fetch(url+'/admin/api/data/summary')).status).toBe(401);
+  const login=await fetch(url+'/admin/api/login',{method:'POST',headers:{'content-type':'application/json','x-unplugpay-admin':'1'},body:JSON.stringify({password:f.issuer.cfg.adminPassword})});
+  expect(login.status).toBe(200);const cookie=login.headers.get('set-cookie')!;expect(cookie).toContain('HttpOnly');expect(cookie).toContain('Secure');expect(cookie).toContain('SameSite=Strict');
+  const sessionCookie=cookie.split(';')[0],csrf=(await login.json()).csrf;
+  const action=(body:unknown,token=csrf)=>fetch(url+'/admin/api/action',{method:'POST',headers:{cookie:sessionCookie,'content-type':'application/json','x-csrf-token':token},body:JSON.stringify(body)});
+  expect((await action({action:'issuance',paused:true,budget:'10000'},'invalid')).status).toBe(403);
+  expect(f.issuer.issuancePaused()).toBe(false);
+  expect((await action({action:'issuance',paused:true,budget:'10000'})).status).toBe(200);
+  expect(f.issuer.issuancePaused()).toBe(true);expect(f.issuer.issuanceBudget()).toBe(10000n);
+  expect((await action({action:'issuance',paused:false,budget:'50001'})).status).toBe(400);
+  const model=f.issuer.cfg.attestation.models[0];const version=db.get('SELECT MAX(version) AS n FROM trust').n;
+  expect((await action({action:'model_keys',brand:model.brand,model:model.model,profile:model.profile,enabled:false})).status).toBe(200);
+  expect(f.issuer.newKeys(model)).toBe(false);
+  expect((await action({action:'model_keys',brand:model.brand,model:model.model,profile:model.profile,enabled:true})).status).toBe(200);
+  expect(f.issuer.newKeys(model)).toBe(true);expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(version+2);
+  expect((await action({action:'revoke',kind:'wallet',wallet:f.wid.toString('hex')})).status).toBe(200);
+  expect(db.get('SELECT revoked FROM wallets WHERE id=?',f.wid.toString('hex')).revoked).toBe(1);
+  expect(db.get("SELECT COUNT(*) AS n FROM outbox WHERE kind='ADMIN_ACTION'").n).toBe(3);
+  const data=await fetch(url+'/admin/api/data/summary',{headers:{cookie:sessionCookie}});expect(data.status).toBe(200);expect((await data.json()).issuancePaused).toBe(true);
+  expect((await fetch(url+'/admin/api/logout',{method:'POST',headers:{cookie:sessionCookie,'x-csrf-token':csrf}})).status).toBe(200);
+  expect((await fetch(url+'/admin/api/data/summary',{headers:{cookie:sessionCookie}})).status).toBe(401);
+ }finally{await app.close();}
+},30000);
