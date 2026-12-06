@@ -7,7 +7,7 @@ import {Cbor,arr,at,bin,decode,dict,encode,eq,fields,rec,table,uint} from '../pr
 import {domain,id,names,nonce,sha,sign,walletId,verify} from '../protocol/crypto';
 import {Config} from '../issuer/config';
 import {LedgerDb} from '../issuer/db';
-import {Issuer} from '../issuer/issuer';
+import {Issuer,ExpiredMintChallenge} from '../issuer/issuer';
 import {Settlement} from './settlement';
 import {Test} from '@nestjs/testing';
 import {raw,json} from 'express';
@@ -85,7 +85,7 @@ function fixture(softwareLimit=false,limit:number|null=1,duplicate=false){
   }
   return {graph:rec(...m.map(table)),ids};
  }
- return {issuer,settlement,redeem,report,cid,wid,pin,cert,network,refresh,conflictingTx};
+ return {issuer,settlement,redeem,report,cid,wid,pin,cert,network,refresh,conflictingTx,mintRequest,minted,request,wallet,amount};
 
 }
 test('isolated MOCK: two valid spends in one report block both, quarantine and revoke',()=>{
@@ -221,4 +221,19 @@ test('demo reset requires opt-in, authenticated session, CSRF, explicit phrase a
  for(const row of db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")){if(['meta','trust','outbox','policies'].includes(row.name))continue;expect(db.get('SELECT COUNT(*) AS n FROM '+row.name).n).toBe(0);}
  expect(db.all('SELECT * FROM meta ORDER BY k')).toEqual(meta);expect(db.get('SELECT COUNT(*) AS n FROM trust').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM outbox').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM policies').n).toBe(1);expect(f.issuer.models()).toEqual(cfg.attestation.models);expect(f.issuer.issuancePaused()).toBe(false);expect(db.get('SELECT COUNT(*) AS n FROM nodes').n).toBe(0);
  }finally{await app.close();}
+},30000);
+
+ test('expired mint distinguishes unissued requests from committed exact retries',()=>{
+ const f=fixture();
+ db.run('UPDATE mint_requests SET expires=0 WHERE request=?',f.request.toString('hex'));
+ expect(eq(f.issuer.mint(f.mintRequest),f.minted)).toBe(true);
+ const request=nonce(),cb=rec(f.network,f.wid,request,f.amount);
+ const challenge=at(f.issuer.mintChallenge(rec(cb,sign(f.wallet.privateKey,domain('OTC/MINT-CHALLENGE/v1',cb)),f.cert)),1);
+ const original=fields(at(f.mintRequest,0),8);
+ const body=rec(f.network,f.wid,request,f.amount,challenge,...original.slice(5));
+ const pending=rec(body,sign(f.wallet.privateKey,domain('OTC/MINT-REQUEST/v1',body)));
+ db.run('UPDATE mint_requests SET expires=0 WHERE request=?',request.toString('hex'));
+ expect(()=>f.issuer.mint(pending)).toThrow(ExpiredMintChallenge);
+ expect(()=>new IssuerController(f.issuer).mint(encode(pending))).toThrow('Mint challenge expired');
+ expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(1);
 },30000);
