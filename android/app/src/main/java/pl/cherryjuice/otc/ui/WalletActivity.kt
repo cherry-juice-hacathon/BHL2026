@@ -48,6 +48,8 @@ class WalletActivity:Activity() {
     private var runtime:WalletRuntime?=null
     private var work:Job?=null
     private var radio:NearbyTransport?=null
+    private var discoveryCancel:(()->Unit)?=null
+    private var paymentResult:PaymentScreenResult?=null
     private var permissionRequest:CancellableContinuation<Boolean>?=null
     private lateinit var root:LinearLayout
     private lateinit var status:TextView
@@ -93,7 +95,6 @@ class WalletActivity:Activity() {
     private var networkCallback:ConnectivityManager.NetworkCallback?=null
     private lateinit var shell:LinearLayout
     private var step=Step.WELCOME
-    private var profileChoice:HardwareProfile?=null
     private var hardwareCheck:Job?=null
     private var securityAccepted=false
     private var justRegistered=false
@@ -203,6 +204,7 @@ class WalletActivity:Activity() {
     private fun button(label:String,secondary:Boolean=false,target:LinearLayout=root,weight:Float=0f,
                        action:()->Unit):Button=Button(this).apply {
         text=label;isAllCaps=false;textSize=18f;minimumHeight=dp(56);minHeight=dp(56)
+        gravity=Gravity.CENTER;includeFontPadding=false;minWidth=0;minimumWidth=0
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
         backgroundTintList=null;stateListAnimator=null
         val onLight=isLightTarget(target)
@@ -223,13 +225,27 @@ class WalletActivity:Activity() {
             drawable?.setTintList(textColors)
             if(weight>0f && label in setOf("Zapłać","Odbierz")) {
                 setCompoundDrawables(null,drawable,null,null);minimumHeight=dp(90);minHeight=dp(90)
-            } else setCompoundDrawables(drawable,null,null,null)
+            } else {
+                setCompoundDrawablesRelative(drawable,null,null,null)
+                centerIconLabel(this)
+            }
             compoundDrawablePadding=dp(6)
         }
         target.addView(this,LinearLayout.LayoutParams(if(weight>0f)0 else -1,-2,weight).apply {
             topMargin=dp(8);bottomMargin=dp(4);if(weight>0f){leftMargin=dp(3);rightMargin=dp(3)}
         })
         buttons.add(this)
+    }
+    // Center the entire icon + label group; preserve equal insets on narrow screens.
+    private fun centerIconLabel(button:Button) {
+        button.addOnLayoutChangeListener { _,left,_,right,_,_,_,_,_ ->
+            if((button.gravity and Gravity.HORIZONTAL_GRAVITY_MASK)!=Gravity.CENTER_HORIZONTAL)return@addOnLayoutChangeListener
+            val glyph=button.compoundDrawablesRelative[0]?:button.compoundDrawablesRelative[2]?:return@addOnLayoutChangeListener
+            val labelWidth=button.text.toString().split('\n').maxOfOrNull{button.paint.measureText(it)}?:0f
+            val group=labelWidth+glyph.bounds.width()+button.compoundDrawablePadding
+            val inset=maxOf(dp(12),((right-left-group)/2f).toInt())
+            if(button.paddingLeft!=inset||button.paddingRight!=inset)button.setPadding(inset,button.paddingTop,inset,button.paddingBottom)
+        }
     }
     private fun actionIcon(label:String):Int?=when(label) {
         "Zapłać" -> pl.cherryjuice.otc.debug.R.drawable.ic_send
@@ -261,7 +277,7 @@ class WalletActivity:Activity() {
             background=GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,intArrayOf(surface,lightBg)).apply {
                 cornerRadius=dp(38).toFloat();setStroke(dp(1),Color.rgb(218,232,222))
             }
-            elevation=dp(6).toFloat()
+            elevation=0f;translationZ=0f;stateListAnimator=null
         }
         parent.addView(nav,LinearLayout.LayoutParams(-1,-2).apply {
             if(!integrated){leftMargin=dp(16);rightMargin=dp(16);bottomMargin=dp(8)}
@@ -271,7 +287,7 @@ class WalletActivity:Activity() {
             Triple(Page.PAYMENTS,"Płatności",pl.cherryjuice.otc.debug.R.drawable.ic_transfer)).forEach { (dest,label,icon) ->
             val selected=page==dest
             val tab=Button(this).apply {
-                text=label;isAllCaps=false;textSize=12f;gravity=Gravity.CENTER
+                text=label;isAllCaps=false;textSize=12f;gravity=Gravity.CENTER;includeFontPadding=false
                 typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
                 minimumHeight=dp(64);minHeight=dp(64);minimumWidth=0;minWidth=0
                 setPadding(dp(2),dp(5),dp(2),dp(5))
@@ -312,7 +328,7 @@ class WalletActivity:Activity() {
         val b=ImageButton(this).apply {
             setImageResource(res);setColorFilter(surface);contentDescription=label
             background=rounded(Color.argb(48,255,255,255),24);backgroundTintList=null;stateListAnimator=null
-            setPadding(dp(10),dp(10),dp(10),dp(10));scaleType=ImageView.ScaleType.CENTER_INSIDE
+            setPadding(dp(10),dp(10),dp(10),dp(10));scaleType=ImageView.ScaleType.FIT_CENTER
             setOnClickListener{if(work?.isActive!=true)action()}
         }
         target.addView(b,LinearLayout.LayoutParams(dp(44),dp(44)).apply{leftMargin=dp(4)})
@@ -356,7 +372,10 @@ class WalletActivity:Activity() {
         }
         outer.addView(head,LinearLayout.LayoutParams(-1,-2))
         val backButton=Button(this).apply{
-            text="‹";textSize=32f;isAllCaps=false;gravity=Gravity.CENTER
+            text="";isAllCaps=false;gravity=Gravity.CENTER;includeFontPadding=false
+            val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_back)?.mutate()
+            arrow?.setBounds(0,0,dp(24),dp(24));arrow?.setTint(surface)
+            setCompoundDrawables(null,arrow,null,null)
             setTextColor(surface);background=rounded(Color.argb(48,255,255,255),24)
             backgroundTintList=null;stateListAnimator=null;setPadding(0,0,0,0)
             minWidth=0;minimumWidth=0;minHeight=0;minimumHeight=0
@@ -419,7 +438,7 @@ class WalletActivity:Activity() {
         val line=row(card)
         val icon=ImageView(this).apply{
             setImageResource(if(rec.kind=="REFRESH")pl.cherryjuice.otc.debug.R.drawable.ic_refresh else if(rec.incoming)pl.cherryjuice.otc.debug.R.drawable.ic_receive else pl.cherryjuice.otc.debug.R.drawable.ic_send)
-            setColorFilter(green);background=rounded(Color.rgb(211,233,219),24);setPadding(dp(11),dp(11),dp(11),dp(11))
+            setColorFilter(green);background=rounded(Color.rgb(211,233,219),24);setPadding(dp(11),dp(11),dp(11),dp(11));scaleType=ImageView.ScaleType.FIT_CENTER
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         line.addView(icon,LinearLayout.LayoutParams(dp(44),dp(44)).apply{rightMargin=dp(10)})
@@ -443,6 +462,7 @@ class WalletActivity:Activity() {
         val c=setup.config()
         val wallet=runtime
         if(wallet==null) { renderSetup(c,message);return }
+        paymentResult?.let { renderPaymentResult(it);return }
         val snapshot=withContext(Dispatchers.IO) {
             val trust=wallet.trust.current()
             val now=(System.currentTimeMillis()/1000).coerceAtLeast(0).toULong()
@@ -508,23 +528,27 @@ class WalletActivity:Activity() {
             val actionRow=if(stacked)target else row(target)
             val pay:()->Unit={
             page=Page.PAYMENTS
-            launchAction("Wyszukiwanie odbiorcy…") {
+            launchPayment("Wyszukiwanie odbiorcy…") {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                 useRadio(false) { session ->
-                    outcome(engine.payWithDetails(this@WalletActivity,session){amount,name,change ->
+                    var confirmedAmount:ULong?=null
+                    val result=engine.payWithDetails(this@WalletActivity,session){amount,name,change ->
                         val current=withContext(Dispatchers.IO){wallet.wallet.balance()}
-                        confirmPayment(amount,name,change,if(current>=amount)current-amount else null)
-                    })
+                        confirmPayment(amount,name,change,if(current>=amount)current-amount else null).also {
+                            if(it)confirmedAmount=amount
+                        }
+                    }
+                    PaymentScreenResult.from(result,confirmedAmount)
                 }
             }
         }
             val receive:()->Unit={
             page=Page.PAYMENTS
-            launchAction("Odbieranie…") {
-                val amount=askAmount("Kwota do odebrania",minOf(snapshot.policy.holdMax,snapshot.policy.maxOutput))?:return@launchAction "Anulowano"
+            launchPayment("Odbieranie…") {
+                val amount=askAmount("Kwota do odebrania",minOf(snapshot.policy.holdMax,snapshot.policy.maxOutput))?:return@launchPayment PaymentScreenResult.cancelled()
                 status.text="Oczekiwanie na płatnika · "+format(amount)+" PLN"
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                useRadio(true,amount){ session->outcome(engine.receive(session,amount)) }
+                useRadio(true,amount){ session->receivedResult(engine.receive(session,amount),wallet) }
             }
         }
             val sendButton=if(stacked)actionTile("Zapłać","Wyślij środki do odbiorcy",pl.cherryjuice.otc.debug.R.drawable.ic_send,actionRow,pay) else button("Zapłać",target=actionRow,weight=1f,action=pay)
@@ -595,7 +619,10 @@ class WalletActivity:Activity() {
                         addState(intArrayOf(android.R.attr.state_pressed),rounded(mint,24,green))
                         addState(intArrayOf(),rounded(surface,24,green))
                     }
-                    setTextColor(green);setCompoundDrawables(null,null,null,null);text="↕  Zarządzaj środkami"
+                    setTextColor(green);setCompoundDrawables(null,null,null,null);text="Zarządzaj środkami"
+                    val glyph=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_transfer)?.mutate()
+                    glyph?.setBounds(0,0,dp(20),dp(20));glyph?.setTint(green)
+                    setCompoundDrawablesRelative(glyph,null,null,null);compoundDrawablePadding=dp(8);centerIconLabel(this)
                     textSize=16f;minHeight=dp(44);minimumHeight=dp(44)
                     layoutParams=LinearLayout.LayoutParams(-2,-2).apply{gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(8);bottomMargin=dp(8)}
                 }
@@ -616,11 +643,10 @@ class WalletActivity:Activity() {
                     text(format(record.amount)+" PLN",22f,target=card,bold=true)
                     text("Transfer "+record.txId.hex().take(12),16f,mutedInk,card)
                     button("Wznów odbiór",target=card) {
-                        launchAction("Wznawianie wybranej płatności…") {
+                        launchPayment("Wznawianie wybranej płatności…") {
                             val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                             useRadio(true){ session->
-                                engine.receiveResume(session,record.txId)
-                                "Odbiór potwierdzony — bez podwójnego zaliczenia."
+                                PaymentScreenResult.from(engine.receiveResume(session,record.txId),record.amount,recovery=true)
                             }
                         }
                     }
@@ -632,9 +658,9 @@ class WalletActivity:Activity() {
             text("Podpis zapisany.",16f,mutedInk,card)
             text("Nie wysyłaj nowej płatności.",16f,amber,card,true)
             button("Wznów dostarczenie",target=card) {
-            launchAction("Wznawianie dostarczenia…") {
+            launchPayment("Wznawianie dostarczenia…") {
                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                useRadio(false){ session->outcome(engine.retry(session,pending)) }
+                useRadio(false){ session->PaymentScreenResult.from(engine.retry(session,pending),tx(pending.transaction.copy()).body.outputs.first().amount,recovery=true) }
             }
         }
             }
@@ -643,11 +669,12 @@ class WalletActivity:Activity() {
             text("Niedokończone podpisy",22f,amber,card,true)
             text(format(plan.amount)+" PLN · "+plan.peerName,18f,mutedInk,card)
             button("Dokończ tę płatność",target=card) {
-                launchAction("Kontynuowanie podpisów…") {
+                launchPayment("Kontynuowanie podpisów…") {
                     val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
-                    outcome(engine.finishSigning(this@WalletActivity,plan){amount,name->
-                        ask("Dokończ tę samą płatność",PaymentEngine.formatAmount(amount)+" PLN dla "+name)
-                    })
+                    val result=engine.finishSigning(this@WalletActivity,plan){amount,name->
+                        ask("Dokończ tę samą płatność",format(amount)+" PLN dla "+name)
+                    }
+                    PaymentScreenResult.from(result,plan.amount,recovery=true)
                 }
             }
             button("Anuluj niepodpisany intent",true,card) {
@@ -705,11 +732,10 @@ class WalletActivity:Activity() {
                         text(rec.recordedAt?.let{DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(it))}
                             ?:"Data zapisu nieznana (starszy rekord)",14f,mutedInk,details)
                         if(rec.incoming&&rec.kind=="PAYMENT")button("Wyślij ponownie potwierdzenie",true,details) {
-                            launchAction("Odtwarzanie potwierdzenia…") {
+                            launchPayment("Odtwarzanie potwierdzenia…") {
                                 val engine=PaymentEngine(this@WalletActivity,wallet,requireNotNull(c).profile)
                                 useRadio(true){session->
-                                    engine.receiveResume(session,rec.txId)
-                                    "Potwierdzenie istniejącego odbioru wysłane — bez ponownego zasilenia."
+                                    PaymentScreenResult.from(engine.receiveResume(session,rec.txId),rec.amount,recovery=true)
                                 }
                             }
                         }
@@ -879,11 +905,65 @@ class WalletActivity:Activity() {
         CoinState.LOST->"utracona"
         CoinState.QUARANTINED->"kwarantanna"
     }
-    private fun outcome(result:PaymentOutcome):String=when(result) {
-        is PaymentOutcome.Delivered->"Płatność dostarczona"
-        is PaymentOutcome.Received->"Płatność odebrana"
-        is PaymentOutcome.Pending->"Płatność oczekująca lub niepewna. Środki pozostają zablokowane."
-        PaymentOutcome.Cancelled->"Anulowano przed podpisaniem"
+    private suspend fun receivedResult(result:PaymentOutcome,wallet:WalletRuntime):PaymentScreenResult {
+        // Use the amount of the actual accepted coin, not the requested amount:
+        // a peer may have resumed an earlier transfer instead.
+        val amount=if(result is PaymentOutcome.Received)try {
+            withContext(Dispatchers.IO){
+                wallet.wallet.listCoins().firstOrNull{it.coin.coinId==result.coinId}?.coin?.output?.amount
+            }
+        } catch(e:CancellationException){throw e}
+        catch(_:Exception){null} else null
+        return PaymentScreenResult.from(result,amount)
+    }
+
+    private fun dismissPaymentResult(destination:Page) {
+        if(work?.isActive==true)return
+        paymentResult=null;page=destination
+        launchAction("Odczyt portfela…"){""}
+    }
+    private fun renderPaymentResult(result:PaymentScreenResult) {
+        screen()
+        lightPage("Płatności","Wynik operacji",back={dismissPaymentResult(Page.PAYMENTS)})
+        val color=when(result.kind){
+            PaymentScreenKind.SENT,PaymentScreenKind.RECEIVED->green
+            PaymentScreenKind.PENDING,PaymentScreenKind.CANCELLED->amber
+            PaymentScreenKind.ERROR->Color.rgb(180,35,24)
+        }
+        val icon=when(result.kind){
+            PaymentScreenKind.SENT,PaymentScreenKind.RECEIVED->pl.cherryjuice.otc.debug.R.drawable.ic_result_check
+            PaymentScreenKind.PENDING->pl.cherryjuice.otc.debug.R.drawable.ic_result_clock
+            PaymentScreenKind.CANCELLED,PaymentScreenKind.ERROR->pl.cherryjuice.otc.debug.R.drawable.ic_result_close
+        }
+        val emblem=ImageView(this).apply{
+            setImageResource(icon);setColorFilter(color);scaleType=ImageView.ScaleType.FIT_CENTER
+            background=rounded(when(result.kind){
+                PaymentScreenKind.SENT,PaymentScreenKind.RECEIVED->mint
+                PaymentScreenKind.ERROR->Color.rgb(253,233,230)
+                else->Color.rgb(255,244,221)
+            },48)
+            setPadding(dp(23),dp(23),dp(23),dp(23))
+            importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        space(20)
+        root.addView(emblem,LinearLayout.LayoutParams(dp(96),dp(96)).apply{gravity=Gravity.CENTER_HORIZONTAL})
+        space(16)
+        status=text(result.title,30f,color,bold=true,center=true)
+        status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+        result.amount?.let{text(format(it)+" PLN",42f,ink,bold=true,center=true)}
+        text(result.detail,16f,mutedInk,center=true)
+        result.reference?.let {
+            val receipt=panel()
+            text("Identyfikator operacji",13f,mutedInk,receipt,center=true)
+            text(it,16f,ink,receipt,true,true)
+        }
+        root.addView(View(this),LinearLayout.LayoutParams(1,dp(20),1f))
+        val needsReview=result.kind==PaymentScreenKind.PENDING||result.kind==PaymentScreenKind.ERROR
+        button(if(needsReview)"Sprawdź status transferów" else "Wróć do portfela"){
+            dismissPaymentResult(if(needsReview)Page.PAYMENTS else Page.HOME)
+        }
+        button("Historia",true){dismissPaymentResult(Page.HISTORY)}
+        if(needsReview)button("Wróć do portfela",true){dismissPaymentResult(Page.HOME)}
     }
 
     private fun secure()=getSystemService(KeyguardManager::class.java)?.isDeviceSecure==true
@@ -904,29 +984,6 @@ class WalletActivity:Activity() {
     }
     private fun preflight()=AttestationPreflight(this,secure(),setup.config()?.minOsPatch?:IssuerDeployment.MIN_OS_PATCH)
 
-    private fun showCompatibility(report:CompatibilityReport,target:LinearLayout) {
-        fun show(check:HardwareCheck,container:LinearLayout) {
-            val (prefix,color)=when(check.state) {
-                CheckState.PASS -> "✓" to green
-                CheckState.FAIL -> "✕" to Color.rgb(180,35,24)
-                CheckState.INFO -> "•" to amber
-                CheckState.UNKNOWN -> "—" to muted
-            }
-            text(prefix+" "+check.label,16f,color,container,true)
-            text(check.detail,14f,muted,container)
-            space(8,container)
-        }
-        text("Deklaracje Androida",22f,bold=true,target=target)
-        val declarations=panel(target)
-        report.declarations.forEach { show(it,declarations) }
-        report.profiles.forEach { profile ->
-            text(profile.profile.name,22f,bold=true,target=target)
-            val card=panel(target)
-            profile.checks.forEach { show(it,card) }
-        }
-        text("Zgodność lokalna nie zastępuje kwalifikacji emitenta. Nie wykonano żadnego podpisu.",14f,muted,target)
-    }
-
     private suspend fun registerChecked():String {
         return try {
             runtime=setup.register { profile ->
@@ -936,7 +993,10 @@ class WalletActivity:Activity() {
             justRegistered=true
             "Portfel zarejestrowany"
         } catch(e:CancellationException) { throw e }
-        catch(e:Exception) { RegistrationErrors.userMessage(e) }
+        catch(e:Exception) {
+            val apiRejection=generateSequence<Throwable>(e){it.cause}.filterIsInstance<IssuerHttpException>().any{it.policyCode!=null}
+            if(apiRejection)"Niekompatybilne" else "Nie udało się aktywować portfela. Spróbuj ponownie."
+        }
     }
     /** Dedicated first-run landing; setup and device qualification are unchanged. */
     private fun renderWelcome(message:String) {
@@ -973,7 +1033,8 @@ class WalletActivity:Activity() {
         start.minimumHeight=dp(60);start.minHeight=dp(60)
         val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_forward)?.mutate()
         arrow?.setBounds(0,0,dp(22),dp(22));arrow?.setTint(surface)
-        start.setCompoundDrawables(null,null,arrow,null)
+        start.setCompoundDrawablesRelative(null,null,arrow,null)
+        start.compoundDrawablePadding=dp(8);centerIconLabel(start)
     }
 
     private fun renderSetup(c:SetupConfig?,message:String) {
@@ -1019,50 +1080,37 @@ class WalletActivity:Activity() {
             Step.WELCOME -> Unit // Rendered separately above.
             Step.HARDWARE -> {
                 heading("Sprawdźmy Twój telefon","")
-                profileChoice=null
                 val card=panel()
                 space(24,card)
                 val result=text("Sprawdzanie…",30f,target=card,bold=true,center=true)
                 result.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
-                val spinner=ProgressBar(this).apply { isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(primary) }
+                val spinner=ProgressBar(this).apply {isIndeterminate=true;indeterminateTintList=ColorStateList.valueOf(primary)}
                 card.addView(spinner,LinearLayout.LayoutParams(dp(42),dp(42)).apply{gravity=Gravity.CENTER_HORIZONTAL})
                 space(24,card)
                 val next=button("Kontynuuj"){goStep(Step.PROFILE)}
-                next.visibility=View.GONE
                 val retry=button("Sprawdź ponownie",true){goStep(Step.HARDWARE)}
-                retry.visibility=View.GONE
                 val lock=button("Ustaw blokadę ekranu",true){openSecuritySettings()}
-                lock.visibility=View.GONE
+                next.visibility=View.GONE;retry.visibility=View.GONE;lock.visibility=View.GONE
                 button("Wróć",true){goStep(Step.WELCOME)}
-                if(!secure()) {
+                if(!secure()||!online()) {
                     spinner.visibility=View.GONE
-                    result.text="Telefon niezgodny"
-                    result.setTextColor(Color.rgb(180,35,24))
-                    status.text="Aby sprawdzić zgodność, ustaw blokadę ekranu."
-                    lock.visibility=View.VISIBLE
-                    hardwareCheck=scope.launch {
-                        val report=preflight().inspect()
-                        ensureActive()
-                        if(step==Step.HARDWARE)showCompatibility(report,root)
-                    }
+                    result.text="Nie można sprawdzić zgodności"
+                    result.setTextColor(amber)
+                    if(!secure())lock.visibility=View.VISIBLE
+                    else status.text="Połącz się z Internetem."
+                    retry.visibility=View.VISIBLE
                 } else {
-                    hardwareCheck?.cancel()
                     hardwareCheck=scope.launch {
-                        val report=preflight().inspect()
+                        val verdict=try { DeviceCompatibility.check(this@WalletActivity) }
+                            catch(e:CancellationException){throw e}
+                            catch(e:Exception){null}
                         ensureActive()
                         if(step!=Step.HARDWARE)return@launch
-                        profileChoice=report.selected
                         spinner.visibility=View.GONE
-                        result.text=if(report.softwareFallback)"Telefon zgodny — limit programowy" else if(report.selected!=null)"Telefon zgodny" else "Telefon niezgodny"
-                        result.setTextColor(if(report.softwareFallback)amber else if(report.selected!=null)green else Color.rgb(180,35,24))
-                        if(report.selected!=null) {
-                            next.visibility=View.VISIBLE
-                            if(report.softwareFallback)showCompatibility(report,root)
-                        }
-                        else {
-                            showCompatibility(report,root)
-                            retry.visibility=View.VISIBLE
-                        }
+                        result.text=when(verdict){true->"Kompatybilne";false->"Niekompatybilne";null->"Nie można sprawdzić zgodności"}
+                        result.setTextColor(when(verdict){true->green;false->Color.rgb(180,35,24);null->amber})
+                        next.visibility=if(verdict==true)View.VISIBLE else View.GONE
+                        retry.visibility=if(verdict==true)View.GONE else View.VISIBLE
                     }
                 }
             }
@@ -1111,14 +1159,8 @@ class WalletActivity:Activity() {
         launchAction("Łączenie z UnplugPay…") {
             require(online()){"Połącz się z Internetem"}
             require(securityAccepted&&secure()){"Wymagana blokada ekranu i akceptacja ostrzeżenia"}
-            val report=preflight().inspect()
-            val profile=report.selected
-            if(profile==null) {
-                step=Step.HARDWARE
-                return@launchAction "Telefon niezgodny"
-            }
-            profileChoice=profile
-            val conf=IssuerDeployment.setup(draftName,profile)
+            // Provisional profile until registration chooses the issuer-validated profile.
+            val conf=IssuerDeployment.setup(draftName,HardwareProfile.TEE)
             withContext(Dispatchers.IO){setup.configure(conf)}
             registerChecked()
         }
@@ -1139,10 +1181,12 @@ class WalletActivity:Activity() {
             goStep(Step.WELCOME);return
         }
         if(work?.isActive==true) {
-            radio?.close()
-            status.text="Operacja w toku. Przerwanie łączności nie przywraca podpisanych środków."
+            discoveryCancel?.let{it();return}
+            if(radio!=null)confirmInterrupt()
+            else status.text="Operacja w toku."
             return
         }
+        if(paymentResult!=null){dismissPaymentResult(Page.PAYMENTS);return}
         if(runtime!=null&&(page!=Page.HOME||justRegistered)) {
             justRegistered=false;navigate(Page.HOME);return
         }
@@ -1151,14 +1195,30 @@ class WalletActivity:Activity() {
         }
         super.onBackPressed()
     }
-    private fun launchAction(label:String,action:suspend ()->String) {
+    private fun launchPayment(label:String,action:suspend ()->PaymentScreenResult) {
+        launchAction(label,paymentFlow=true) {
+            paymentResult=action()
+            ""
+        }
+    }
+    private fun launchAction(label:String,paymentFlow:Boolean=false,action:suspend ()->String) {
         if(work?.isActive==true)return
         val previousButtons=buttons.associateWith{it.isEnabled}
         buttons.forEach { it.isEnabled=false };status.visibility=View.VISIBLE;status.text=label
         work=scope.launch {
-            val message=try { action() } catch(e:CancellationException){throw e}
-                catch(e:Exception) { "Operacja niepotwierdzona: "+safeError(e) }
-            finally { radio?.close();radio=null }
+            val message=try { action() }
+                catch(e:TimeoutCancellationException){
+                    if(!paymentFlow)throw e
+                    // A nested transport timeout is not a cancellation of this Activity job.
+                    ensureActive()
+                    paymentResult=PaymentScreenResult.error("Przekroczono czas oczekiwania.");""
+                }
+                catch(e:CancellationException){throw e}
+                catch(e:Exception) {
+                    if(paymentFlow){paymentResult=PaymentScreenResult.error(paymentError(e));""}
+                    else "Operacja niepotwierdzona: "+safeError(e)
+                }
+            finally { discoveryCancel=null;radio?.close();radio=null }
             try { render(message) } catch(e:CancellationException){throw e} catch(e:Exception) {
                 status.text="Błąd odczytu: "+safeError(e)
                 previousButtons.forEach { (button,enabled)->if(button in buttons)button.isEnabled=enabled }
@@ -1166,35 +1226,75 @@ class WalletActivity:Activity() {
         }
         afterWork()
     }
-    private suspend fun useRadio(receiver:Boolean,amount:ULong?=null,action:suspend(TransportSession)->String):String {
+    private fun paymentError(e:Exception):String=when(e.message){
+        "Insufficient available funds"->"Za mało dostępnych środków."
+        "Brak uprawnień komunikacji w pobliżu","Nearby permissions missing"->"Brak uprawnień do połączeń z urządzeniami w pobliżu."
+        "Connection rejected"->"Drugi telefon odrzucił połączenie."
+        "Nearby disconnected","Transport closed","Payload failed"->"Połączenie z drugim telefonem zostało przerwane."
+        else->"Nie udało się potwierdzić operacji."
+    }
+    private fun confirmInterrupt() {
+        AlertDialog.Builder(this).setTitle("Przerwać połączenie?")
+            .setMessage("Przerwanie połączenia nie cofa podpisanych płatności. Przed kolejną próbą sprawdź status transferów.")
+            .setNegativeButton("Kontynuuj",null)
+            .setPositiveButton("Przerwij"){_,_->radio?.close()}.show()
+    }
+
+    private suspend fun useRadio(receiver:Boolean,amount:ULong?=null,action:suspend(TransportSession)->PaymentScreenResult):PaymentScreenResult {
         require(permissions()) { "Brak uprawnień komunikacji w pobliżu" }
         val adapter=NearbyTransport(this);radio=adapter
+        var cancelled=false
+        var searching=true
+        val cancel:()->Unit={
+            if(searching&&!cancelled) {
+                cancelled=true
+                status.text="Anulowanie wyszukiwania…"
+                adapter.close()
+            }
+        }
+        discoveryCancel=cancel
+        val radar=DiscoveryRadarView(this,green)
         try {
             screen()
-            lightPage(if(receiver)"Odbierz" else "Zapłać",if(receiver)"Kwota do odebrania" else "Płatność bez internetu",back={adapter.close()})
-            if(amount!=null)text(format(amount)+" PLN",44f,ink,bold=true,center=true)
-            val discovery=panel()
-            val icon=ImageView(this).apply{
-                setImageResource(pl.cherryjuice.otc.debug.R.drawable.ic_nearby);setColorFilter(green)
-                importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            discovery.addView(icon,LinearLayout.LayoutParams(dp(44),dp(44)).apply{gravity=Gravity.CENTER_HORIZONTAL})
-            status=text(if(receiver)"Oczekiwanie na płatnika…" else "Wyszukiwanie odbiorcy…",21f,ink,discovery,true,true)
+            lightPage(if(receiver)"Odbierz" else "Zapłać","Płatność bez internetu",back={
+                if(searching)cancel() else confirmInterrupt()
+            })
+            if(amount!=null)text(format(amount)+" PLN",40f,ink,bold=true,center=true)
+            space(12)
+            root.addView(radar,LinearLayout.LayoutParams(-1,dp(224)).apply{gravity=Gravity.CENTER_HORIZONTAL})
+            space(8)
+            status=text(if(receiver)"Oczekiwanie na płatnika…" else "Wyszukiwanie odbiorcy…",25f,ink,bold=true,center=true)
             status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
-            text("Zbliż telefony do siebie.",16f,mutedInk,discovery,center=true)
-            text("Poczekaj na wykrycie drugiego telefonu.",14f,mutedInk,discovery,center=true)
-            root.addView(View(this),LinearLayout.LayoutParams(1,dp(16),1f))
-            text("Nie wysyłamy środków bez potwierdzenia.",14f,mutedInk)
-            val stop=button("Przerwij połączenie",true){adapter.close()}
-            val session=if(receiver)adapter.advertise() else adapter.discover()
-            stop.isEnabled=false
+            val hint=text("Zbliż telefony do siebie i otwórz UnplugPay na drugim urządzeniu.",16f,mutedInk,center=true)
+            root.addView(View(this),LinearLayout.LayoutParams(1,dp(20),1f))
+            val stop=button("Anuluj wyszukiwanie",true){cancel()}
+            val session=try {
+                if(receiver)adapter.advertise() else adapter.discover()
+            } catch(e:TimeoutCancellationException){
+                currentCoroutineContext().ensureActive()
+                return if(cancelled)PaymentScreenResult.cancelled() else PaymentScreenResult.searchError("Nie znaleziono drugiego telefonu.")
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                return if(cancelled)PaymentScreenResult.cancelled() else PaymentScreenResult.searchError(paymentError(e))
+            }
+            if(cancelled)return PaymentScreenResult.cancelled()
+            searching=false;discoveryCancel=null;radar.setScanning(false)
+            stop.isEnabled=false;stop.visibility=View.GONE
+            status.text="Znaleziono urządzenie"
+            hint.text="Porównaj kod połączenia na obu telefonach."
             connectionToken=session.authToken
             val ok=confirmConnection(session.authToken)
-            session.accept(ok)
-            if(!ok)return "Odrzucono połączenie — nie utworzono podpisu nowej płatności"
-            status.text="Uwierzytelnianie i weryfikacja płatności…"
+            if(!ok){
+                try { session.accept(false) }catch(e:CancellationException){throw e}catch(_:Exception){}
+                return PaymentScreenResult.cancelled()
+            }
+            session.accept(true)
+            status.text="Weryfikowanie płatności…"
+            hint.text="Poczekaj na potwierdzenie operacji. Nie zamykaj aplikacji."
             return action(session)
-        } finally { adapter.close();radio=null;connectionToken=null }
+        } finally {
+            radar.setScanning(false);discoveryCancel=null;adapter.close();radio=null;connectionToken=null
+        }
     }
     private suspend fun ask(title:String,message:String,positive:String="Potwierdź",negative:String="Anuluj"):Boolean=withContext(Dispatchers.Main) {
         suspendCancellableCoroutine { c ->
@@ -1227,7 +1327,10 @@ class WalletActivity:Activity() {
         }
         val head=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(16),dp(18))}
         val close=Button(this).apply{
-            text="‹";textSize=32f;isAllCaps=false;gravity=Gravity.CENTER;setTextColor(surface)
+            text="";isAllCaps=false;gravity=Gravity.CENTER;includeFontPadding=false
+            val arrow=getDrawable(pl.cherryjuice.otc.debug.R.drawable.ic_back)?.mutate()
+            arrow?.setBounds(0,0,dp(24),dp(24));arrow?.setTint(surface)
+            setCompoundDrawables(null,arrow,null,null);setTextColor(surface)
             background=rounded(Color.argb(48,255,255,255),24);backgroundTintList=null;stateListAnimator=null
             minHeight=0;minimumHeight=0;minWidth=0;minimumWidth=0;setPadding(0,0,0,0)
             contentDescription="Anuluj i wróć";setOnClickListener{dialog.cancel()}
@@ -1412,7 +1515,7 @@ class WalletActivity:Activity() {
                 setup.config()==null && online())activateNewWallet()
             return
         }
-        if(justRegistered)return
+        if(justRegistered||paymentResult!=null)return
         if(pendingIssuerSync && online()) {
             pendingIssuerSync=false
             val config=setup.config()

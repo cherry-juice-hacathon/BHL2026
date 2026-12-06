@@ -99,6 +99,26 @@ export class Issuer{
  }
  registrationChallenge(v:Cbor,audit?:RegistrationAudit){const [network,spki,name]=fields(v,3);check(bin(network).equals(this.network));const p=bin(spki,1,512);pub(p);const n=str(name,128);
  return this.db.tx(()=>{this.db.run('DELETE FROM registration_diagnostics WHERE challenge IN (SELECT challenge FROM registration WHERE expires<?)',now());this.db.run('DELETE FROM registration WHERE expires<?',now());check(this.db.get('SELECT COUNT(*) AS n FROM registration').n<10000,'Challenge capacity');const c=nonce();if(audit){audit.wallet=walletId(p).toString('hex');audit.challenge=c.toString('hex');}this.db.run('INSERT INTO registration(challenge,spki,name,expires) VALUES(?,?,?,?)',c.toString('hex'),p,n,now()+300);return rec(c);});}
+ /** Challenge-bound eligibility check: never creates wallets or issues value. */
+ deviceCompatibility(v:Cbor){
+ const [network,spki,challenge,evidence]=fields(v,4);
+ check(bin(network).equals(this.network));const p=bin(spki,1,512),c=bin(challenge,32,32);
+ const candidates=arr(evidence,0,2);
+ return this.db.tx(()=>{
+ const ch=this.db.get('SELECT * FROM registration WHERE challenge=?',c.toString('hex'));
+ check(ch&&bytes(ch.spki).equals(p)&&ch.name==='device-compatibility'&&!ch.used&&ch.expires>=now(),'Invalid compatibility challenge');
+ let compatible=false;
+ for(const candidate of candidates){
+  try{
+   const [key,chain]=fields(candidate,2);
+   const certs=arr(chain,2,32).map(x=>bin(x,1,32768)),hashes=certs.map(sha);
+   this.freshAttestation(rec(bin(key,1,512),hashes,c),new Map(hashes.map((h,i)=>[h.toString('hex'),certs[i]])),c);
+   compatible=true;break;
+  }catch(e){if(!(e instanceof IssuerAttestationError))throw e;}
+ }
+ this.db.run('DELETE FROM registration WHERE challenge=?',c.toString('hex'));
+ return rec(compatible?1n:0n);
+ });}
  register(v:Cbor,audit?:RegistrationAudit){
  if(v instanceof Map&&v.size===5)throw new IssuerAttestationError('ATTESTATION_REQUIRED');
  const [request,sig]=fields(v,2),[network,spki,name,challenge,evidence]=fields(request,5);check(bin(network).equals(this.network));const p=bin(spki,1,512),n=str(name,128),c=bin(challenge),wid=walletId(p).toString('hex');

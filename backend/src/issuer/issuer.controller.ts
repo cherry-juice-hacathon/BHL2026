@@ -13,6 +13,7 @@ export class IssuerController{
  }
  @Post('wallet/diagnostic') @Header('Content-Type','application/cbor') diagnostic(@Body() body:unknown){return binary(body,v=>this.issuer.registrationDiagnostic(v));}
  @Post('wallet/challenge') @Header('Content-Type','application/cbor') challenge(@Body() body:unknown){return this.registration('CHALLENGE',body,(v,audit)=>this.issuer.registrationChallenge(v,audit));}
+ @Post('device/compatibility') @Header('Content-Type','application/cbor') compatibility(@Body() body:unknown){return binary(body,v=>this.issuer.deviceCompatibility(v));}
  @Post('wallet/register') @Header('Content-Type','application/cbor') register(@Body() body:unknown){return this.registration('REGISTER',body,(v,audit)=>this.issuer.register(v,audit));}
  @Post('mint/challenge') @Header('Content-Type','application/cbor') mintChallenge(@Body() body:unknown){return binary(body,v=>this.issuer.mintChallenge(v));}
  @Post('mint') @Header('Content-Type','application/cbor') mint(@Body() body:unknown){return binary(body,v=>this.issuer.mint(v));}
