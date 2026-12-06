@@ -83,16 +83,31 @@ class LocalSetup(context:Context) {
         }
         val manager=KeystoreManager(app,AttestationVerifier(verified.snapshot.attestationPolicy))
         val failures=linkedMapOf<HardwareProfile,String>()
+        // Best effort, challenge-bound diagnostics. Never change activation outcome on audit failure.
+        suspend fun reportFailure(profile:HardwareProfile,code:String,proof:pl.cherryjuice.otc.attestation.KeyAttestation?) {
+            try {
+                fun deviceText(value:String):String=value.take(32).ifBlank { "unknown" }
+                val evidence=proof?.let { record(bytes(it.spki),Cbor.Arr(it.chainDer.map { der->bytes(der) })) }
+                val body=record(b(c.networkId),b(spki),b(challenge),uint(profile.securityLevel),Cbor.Text(code),
+                    Cbor.Text(deviceText(android.os.Build.BRAND)),Cbor.Text(deviceText(android.os.Build.MODEL)),
+                    Cbor.Arr(listOfNotNull(evidence)))
+                val sig=keys.sign(alias,CborCodec.encode(Cbor.Arr(listOf(Cbor.Text("OTC/REGISTER-DIAGNOSTIC/v1"),body))))
+                client.registrationDiagnostic(record(body,bytes(sig)))
+            } catch(e:java.util.concurrent.CancellationException) { throw e }
+            catch(_:Exception) { /* Network or audit failure must not mask the real local error. */ }
+        }
         var selected:pl.cherryjuice.otc.crypto.CoinKey?=null
         var fallback:pl.cherryjuice.otc.crypto.CoinKey?=null
         for(profile in listOf(HardwareProfile.STRONGBOX,HardwareProfile.TEE)) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            var observed:pl.cherryjuice.otc.attestation.KeyAttestation?=null
             try {
-                val disposable=manager.generateCoinKey(challenge.copy(),profile)
+                val disposable=manager.generateCoinKey(challenge.copy(),profile) { observed=it }
                 // Disposable public attestation only; never funded or signed with.
                 KeyStore.getInstance("AndroidKeyStore").apply { load(null);deleteEntry(disposable.alias) }
                 if(!checkLocal(profile)) {
                     failures[profile]="Lokalna kontrola klucza nie powiodła się."
+                    reportFailure(profile,"LOCAL_CHECK_FAILED",observed)
                     continue
                 }
                 if(disposable.attestation.usageLimit==UsageLimitEvidence.ATTESTED) {
@@ -103,6 +118,7 @@ class LocalSetup(context:Context) {
             } catch(e:Exception) {
                 if(e is java.util.concurrent.CancellationException)throw e
                 failures[profile]=RegistrationErrors.profileReason(e)
+                reportFailure(profile,RegistrationErrors.diagnosticCode(e,observed!=null),observed)
             }
         }
         val candidate=selected?:fallback
