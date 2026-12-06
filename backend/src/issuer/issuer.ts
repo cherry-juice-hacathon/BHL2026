@@ -3,9 +3,10 @@ import {coinId,domain,id,names,nonce,pub,sha,sign,verify,walletId} from '../prot
 import {validate} from '../protocol/schema';
 import {Config} from './config';
 import {LedgerDb} from './db';
-import {attest,Hardware,ModelRule,IssuerAttestationError,UsageMode} from './attestation';
+import {attest,Hardware,ModelRule,IssuerAttestationError,UsageMode,AttestedVariant} from './attestation';
 export const bytes=(x:Uint8Array)=>Buffer.from(x);
 export const now=()=>Math.floor(Date.now()/1000);
+export interface RegistrationAudit { wallet?:string;challenge?:string;variant?:AttestedVariant;reason?:string }
 export class ExpiredMintChallenge extends Error {}
 export type ModelVariant=ModelRule & {usageLimit:UsageMode;archived:boolean;revoked:boolean};
 export class Issuer{
@@ -49,14 +50,14 @@ export class Issuer{
  /** Demo only: keep trust version monotonic so old clients cannot roll back their trust cache. */
  resetDemo(){
   check(this.cfg.allowDemoReset===true,'Demo reset disabled');
-  const tables=['variant_registrations','wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','model_variants','admin_notes','wallet_limits','admin_settings','revoked_serials','outbox','chunks','reports','issuance'] as const;
+  const tables=['registration_attempts','registration_diagnostics','variant_registrations','wallets','registration','mint_requests','nodes','coins','issuer_keys','spends','conflict_spends','links','quarantine','online_results','policies','trust','model_variants','admin_notes','wallet_limits','admin_settings','revoked_serials','outbox','chunks','reports','issuance'] as const;
   this.db.sql.exec('PRAGMA secure_delete=ON');
   const version=this.db.tx(()=>{
    const actual=this.db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'meta'").map(x=>x.name).sort();
    check(JSON.stringify(actual)===JSON.stringify([...tables].sort()),'Reset table manifest mismatch');
    const previous=this.db.get('SELECT MAX(version) AS v FROM trust').v??0;
    for(const table of tables)this.db.run('DELETE FROM '+table);
-   this.db.run("DELETE FROM sqlite_sequence WHERE name='outbox'");
+   this.db.run("DELETE FROM sqlite_sequence WHERE name IN ('outbox','registration_attempts')");
    this.publishTrust(previous+1);
    return previous+1;
   });
@@ -78,29 +79,47 @@ export class Issuer{
  validate('trustBody',body);const raw=encode(rec(body,sign(this.cfg.key,domain('OTC/TRUST-SIGN/v1',id(names.trust,body)))),Number(uint(at(this.cfg.policy,8))));
  this.db.run('INSERT INTO trust VALUES(?,?)',version,raw);this.db.run('INSERT INTO outbox(kind,body,created) VALUES(?,?,?)','TRUST',JSON.stringify({version}),now());return raw;
  }
- registrationChallenge(v:Cbor){const [network,spki,name]=fields(v,3);check(bin(network).equals(this.network));const p=bin(spki,1,512);pub(p);const n=str(name,128);
- return this.db.tx(()=>{this.db.run('DELETE FROM registration WHERE expires<?',now());check(this.db.get('SELECT COUNT(*) AS n FROM registration').n<10000,'Challenge capacity');const c=nonce();this.db.run('INSERT INTO registration(challenge,spki,name,expires) VALUES(?,?,?,?)',c.toString('hex'),p,n,now()+300);return rec(c);});}
- register(v:Cbor){
+ /** Bounded operational log; never retain raw attestation, request, signature or private data. */
+ logRegistration(stage:string,result:string,reason:string,audit:RegistrationAudit={},source='ISSUER',declared?:{brand:string;model:string;profile:number}){
+  const v=audit.variant??declared;
+  this.db.run('INSERT INTO registration_attempts(created,stage,result,reason,wallet,challenge,brand,model,profile,usage,source) VALUES(?,?,?,?,?,?,?,?,?,?,?)',now(),stage,result,reason,audit.wallet??null,audit.challenge??null,v?.brand??null,v?.model??null,v?.profile??null,audit.variant?.usageLimit??null,audit.variant?'ATTESTED':source);
+  this.db.run('DELETE FROM registration_attempts WHERE id <= (SELECT MAX(id)-10000 FROM registration_attempts)');
+ }
+ registrationDiagnostic(v:Cbor){
+  const [body,sig]=fields(v,2),[network,spki,challenge,profile,reason,brand,model,evidence]=fields(body,8);
+  check(bin(network).equals(this.network));const p=bin(spki,1,512),c=bin(challenge),level=Number(uint(profile)),code=str(reason,64),b=str(brand,128),m=str(model,128);
+  check([1,2].includes(level)&&['MODEL_NOT_LISTED','MODEL_NOT_QUALIFIED','MODEL_REVOKED','NEW_KEYS_DISABLED','MISSING_405','INVALID_405','LOCAL_CHECK_FAILED','KEY_GENERATION_FAILED','ATTESTATION_INVALID'].includes(code));
+  verify(p,domain('OTC/REGISTER-DIAGNOSTIC/v1',body),bin(sig,8,72));
+  return this.db.tx(()=>{const ch=this.db.get('SELECT * FROM registration WHERE challenge=?',c.toString('hex'));check(ch&&bytes(ch.spki).equals(p)&&ch.expires>=now());
+   const inserted=this.db.run('INSERT OR IGNORE INTO registration_diagnostics VALUES(?,?)',c.toString('hex'),level);if(!Number(inserted.changes))return rec(1n);
+   const audit:RegistrationAudit={wallet:walletId(p).toString('hex'),challenge:c.toString('hex')};const proofs=arr(evidence,0,1);
+   if(proofs.length){try{const [key,chain]=fields(proofs[0],2);const certs=arr(chain,2,32).map(x=>bin(x,1,32768)),hashes=certs.map(sha);this.freshAttestation(rec(bin(key,1,512),hashes,c),new Map(hashes.map((h,i)=>[h.toString('hex'),certs[i]])),c,x=>{audit.variant=x;});}catch{/* Diagnostic only: a refusal never registers a wallet. */}}
+   this.logRegistration('LOCAL_PROFILE','REJECTED',code,audit,'CLIENT_REPORTED',{brand:b,model:m,profile:level});return rec(1n);
+  });
+ }
+ registrationChallenge(v:Cbor,audit?:RegistrationAudit){const [network,spki,name]=fields(v,3);check(bin(network).equals(this.network));const p=bin(spki,1,512);pub(p);const n=str(name,128);
+ return this.db.tx(()=>{this.db.run('DELETE FROM registration_diagnostics WHERE challenge IN (SELECT challenge FROM registration WHERE expires<?)',now());this.db.run('DELETE FROM registration WHERE expires<?',now());check(this.db.get('SELECT COUNT(*) AS n FROM registration').n<10000,'Challenge capacity');const c=nonce();if(audit){audit.wallet=walletId(p).toString('hex');audit.challenge=c.toString('hex');}this.db.run('INSERT INTO registration(challenge,spki,name,expires) VALUES(?,?,?,?)',c.toString('hex'),p,n,now()+300);return rec(c);});}
+ register(v:Cbor,audit?:RegistrationAudit){
  if(v instanceof Map&&v.size===5)throw new IssuerAttestationError('ATTESTATION_REQUIRED');
  const [request,sig]=fields(v,2),[network,spki,name,challenge,evidence]=fields(request,5);check(bin(network).equals(this.network));const p=bin(spki,1,512),n=str(name,128),c=bin(challenge),wid=walletId(p).toString('hex');
- verify(p,domain('OTC/REGISTER-ATTESTED/v1',request),bin(sig,8,72));
- return this.db.tx(()=>{const ch=this.db.get('SELECT * FROM registration WHERE challenge=?',c.toString('hex'));check(ch&&bytes(ch.spki).equals(p)&&ch.name===n&&ch.expires>=now(),'Invalid challenge');const [key,chain]=fields(evidence,2);
+ verify(p,domain('OTC/REGISTER-ATTESTED/v1',request),bin(sig,8,72));if(audit){audit.wallet=wid;audit.challenge=c.toString('hex');}
+ return this.db.tx(()=>{const ch=this.db.get('SELECT * FROM registration WHERE challenge=?',c.toString('hex'));if(!(ch&&bytes(ch.spki).equals(p)&&ch.name===n&&ch.expires>=now())){if(audit)audit.reason='INVALID_CHALLENGE';throw Error('Invalid challenge');}const [key,chain]=fields(evidence,2);
  const certs=arr(chain,2,32).map(x=>bin(x,1,32768)),hashes=certs.map(sha);
  const proof=rec(bin(key,1,512),hashes,c);
- const hardware=this.freshAttestation(proof,new Map(hashes.map((h,i)=>[h.toString('hex'),certs[i]])),c);
+ const hardware=this.freshAttestation(proof,new Map(hashes.map((h,i)=>[h.toString('hex'),certs[i]])),c,v=>{if(audit)audit.variant=v;});
  const old=this.db.get('SELECT * FROM wallets WHERE id=?',wid);
- if(old){check(!old.revoked&&old.name===n&&bytes(old.spki).equals(p));this.recordVariantRegistration(wid,hardware);return rec(decode(bytes(old.cert)),this.trust());}
+ if(old){if(old.revoked&&audit)audit.reason='WALLET_REVOKED';check(!old.revoked&&old.name===n&&bytes(old.spki).equals(p));this.recordVariantRegistration(wid,hardware);return rec(decode(bytes(old.cert)),this.trust());}
  check(!ch.used);const body=rec(1n,this.network,p,1n,n);const cert=rec(...fields(body,5),sign(this.cfg.key,domain('OTC/WALLET-CERT/v1',body)));this.db.run('INSERT INTO wallets(id,spki,cert,name) VALUES(?,?,?,?)',wid,p,encode(cert),n);this.recordVariantRegistration(wid,hardware);this.db.run('UPDATE registration SET used=1 WHERE challenge=?',c.toString('hex'));return rec(cert,this.trust());});}
  mintChallenge(v:Cbor){const [body,sig,cert]=fields(v,3),[net,wallet,request,amount]=fields(body,4);check(bin(net).equals(this.network));const a=uint(amount,true);check(a<=uint(at(this.cfg.policy,1)));const rid=hex(request);
  verify(bin(at(cert,2),1,512),domain('OTC/MINT-CHALLENGE/v1',body),bin(sig,8,72));
  return this.db.tx(()=>{const w=this.registered(cert);check(hex(wallet)===w);const old=this.db.get('SELECT * FROM mint_requests WHERE wallet=? AND request=?',w,rid);if(old){check(old.amount===a.toString()&&(old.result||old.expires>=now()));return rec(bin(request),bytes(old.challenge));}
  check(this.db.get('SELECT COUNT(*) AS n FROM mint_requests WHERE wallet=? AND result IS NULL AND expires>=?',w,now()).n<32);const c=nonce();this.db.run('INSERT INTO mint_requests(wallet,request,amount,challenge,expires) VALUES(?,?,?,?,?)',w,rid,a.toString(),c,now()+300);return rec(bin(request),c);});}
  /** Shared current-policy gate for registration, ISSUE and REFRESH. */
- freshAttestation(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer):Hardware{
+ freshAttestation(proof:Cbor,certs:Map<string,Cbor>,challenge:Buffer,observe?:(variant:AttestedVariant)=>void):Hardware{
   try {
    check(arr(at(proof,1)).length<=Number(uint(at(this.cfg.policy,6))));
    const models=this.modelVariants();
-   const h=attest(proof,certs,challenge,{...this.cfg.attestation,models},true);
+   const h=attest(proof,certs,challenge,{...this.cfg.attestation,models},true,observe);
    if(h.serials.some(s=>this.db.get('SELECT 1 FROM revoked_serials WHERE serial=?',s)))throw new IssuerAttestationError('CERTIFICATE_REVOKED');
    return h;
   }catch(e){if(e instanceof IssuerAttestationError)throw e;throw new IssuerAttestationError('ATTESTATION_INVALID');}
