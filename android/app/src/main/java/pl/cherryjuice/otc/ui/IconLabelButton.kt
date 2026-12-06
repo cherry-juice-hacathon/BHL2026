@@ -40,7 +40,7 @@ internal class IconLabelButton(context:Context):Button(context) {
         val d=contentIcon?:return ContentSize(0,0)
         return ContentSize(d.bounds.width().coerceAtLeast(0),d.bounds.height().coerceAtLeast(0))
     }
-    private fun labelText():CharSequence = if(iconPosition==IconPosition.ONLY)"" else text.orEmpty()
+    private fun labelText():CharSequence = if(iconPosition==IconPosition.ONLY)"" else (text ?: "")
     private fun startAligned():Boolean = (Gravity.getAbsoluteGravity(gravity,layoutDirection) and Gravity.HORIZONTAL_GRAVITY_MASK)!=Gravity.CENTER_HORIZONTAL
     private fun labelPaint()=TextPaint(paint).apply{
         color=currentTextColor

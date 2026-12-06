@@ -42,6 +42,7 @@ export class AdminWebController {
    case 'reports':return d.all('SELECT hash,wallet,length(body) AS bytes,length(result) AS resultBytes FROM reports WHERE hash>? ORDER BY hash LIMIT 100',after).map(x=>({...x,note:this.note('reports',x.hash)}));
    case 'settlements':return d.all('SELECT id,kind,coin,wallet FROM online_results WHERE id>? ORDER BY id LIMIT 100',after).map(x=>({...x,note:this.note('settlements',x.id)}));
    case 'models':return this.issuer.modelVariants().map(m=>({...m,eligible:(m.qualified||this.issuer.cfg.attestation.allowExperimental)&&m.newKeys&&!m.revoked,deleteBlock:this.issuer.variantDeleteBlock(m)}));
+   case 'topups':return d.all('SELECT id,wallet,amount,state,provider_order AS providerOrder,created,updated,consumed_request AS consumedRequest FROM payu_topups WHERE id>? ORDER BY id LIMIT 100',after);
    case 'registration_attempts':{
     const cursor=after?Number(after):Number.MAX_SAFE_INTEGER;
     if(!Number.isSafeInteger(cursor)||cursor<1)throw new BadRequestException();

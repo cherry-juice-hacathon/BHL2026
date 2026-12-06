@@ -99,6 +99,7 @@ class WalletActivity:Activity() {
     private var securityAccepted=false
     private var justRegistered=false
     private var returningFromSecurity=false
+    private var returningFromPayu=false
     private var draftName=""
 
     override fun onCreate(savedInstanceState:Bundle?) {
@@ -772,14 +773,28 @@ class WalletActivity:Activity() {
                 text("Wallet ID · "+snapshot.walletId.uppercase(),14f,mutedInk,balance)
                 if(!online())text("Brak Internetu. Możesz nadal wykonywać płatności offline.",16f,amber)
                 space(10)
-        actionTile("Wpłać","Zasil portfel przez emitenta",pl.cherryjuice.otc.debug.R.drawable.ic_receive) {
-            launchAction("Zasilanie portfela…") {
-                require(online()){"Wymagany Internet"}
-                val amount=askAmount("Wpłać",snapshot.policy.maxOutput)?:return@launchAction "Anulowano"
-                MintClient(this@WalletActivity,setup,wallet).mint(amount)
-                "Zweryfikowana emisja zapisana"
-            }
-        }.isEnabled=!snapshot.blocked && online()
+                val pendingTopup=setup.pendingTopup()
+                val payuCard=panel()
+                text("PayU Sandbox · TEST",14f,green,payuCard,true)
+                text(if(pendingTopup==null)"Doładuj portfel" else "Oczekujące doładowanie",22f,ink,payuCard,true)
+                if(pendingTopup!=null)text(format(pendingTopup.amount)+" PLN",30f,ink,payuCard,true)
+                text(if(pendingTopup==null)"Wybierz kwotę i zapłać na bezpiecznej stronie testowej PayU. Nie są pobierane prawdziwe środki."
+                    else "Wróć po płatności i sprawdź jej status. Nie musisz płacić drugi raz.",14f,mutedInk,payuCard)
+                actionTile(if(pendingTopup==null)"Wpłać z PayU" else "Sprawdź doładowanie",
+                    if(pendingTopup==null)"Płatność testowa online" else "Sprawdź lub wznów płatność",
+                    pl.cherryjuice.otc.debug.R.drawable.ic_receive,payuCard) {
+                    launchAction("Sprawdzanie doładowania PayU…") {
+                        require(online()){"Wymagany Internet"}
+                        val existing=setup.pendingTopup()
+                        val pending=existing?:run {
+                            require(setup.pendingMint()==null){"Istnieje niedokończona wcześniejsza emisja."}
+                            val amount=askAmount("Wpłać z PayU",snapshot.policy.maxOutput)?:return@launchAction "Anulowano"
+                            if(!ask("Doładowanie testowe",format(amount)+" PLN · PayU Sandbox. Otworzymy formularz płatności testowej.","Przejdź do PayU"))return@launchAction "Anulowano"
+                            setup.beginTopup(amount)
+                        }
+                        continueTopup(wallet,pending,openCheckout=true,newOrder=existing==null)
+                    }
+                }.isEnabled=!snapshot.blocked && online()
         val available=snapshot.coins.filter{it.state==CoinState.AVAILABLE}
         run {
             listOf(OnlineKind.REDEEM to "Wypłać",OnlineKind.REFRESH to "Odśwież monetę").forEach { (kind,label)->
@@ -799,7 +814,7 @@ class WalletActivity:Activity() {
                 }.isEnabled=!snapshot.blocked && online() && available.isNotEmpty()
             }
         }
-                text("Wpłata, wykup i odświeżanie wymagają Internetu. To operacje testowe emitenta, nie przelew bankowy.",14f,mutedInk)
+                text("Doładowanie przez PayU Sandbox, wykup i odświeżanie wymagają Internetu. Wszystkie środki są testowe.",14f,mutedInk)
                 space(12)
                 text("Pozostałe operacje",21f,bold=true)
                 button("Rozliczenie wniosków",true){navigate(Page.SETTLEMENT)}
@@ -1155,8 +1170,39 @@ class WalletActivity:Activity() {
         returningFromSecurity=true
         startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
     }
+    private suspend fun continueTopup(wallet:WalletRuntime,pending:PendingTopup,openCheckout:Boolean,newOrder:Boolean=false):String {
+        val client=PayuClient(this,setup,wallet)
+        // Recreate only the same durable order ID; after an ambiguous response PayU deduplicates extOrderId.
+        val result=if(openCheckout)client.create(pending) else client.status(pending)
+        return when(result.state) {
+            TopupState.COMPLETED,TopupState.CONSUMED -> {
+                if(result.state==TopupState.COMPLETED || setup.pendingMint()!=null) {
+                    MintClient(this,setup,wallet).mint(pending.amount,pending.id)
+                }
+                setup.clearTopup()
+                "Doładowanie PayU potwierdzone · "+format(pending.amount)+" PLN testowe"
+            }
+            TopupState.REJECTED -> {setup.clearTopup();"Doładowanie odrzucone przed utworzeniem płatności. Sprawdź limit portfela lub spróbuj później."}
+            TopupState.CANCELED -> {setup.clearTopup();"Płatność PayU anulowana. Saldo bez zmian."}
+            TopupState.CREATING -> "Tworzenie zamówienia niepotwierdzone. Sprawdź doładowanie ponownie — nie twórz drugiej płatności."
+            TopupState.WAITING_FOR_CONFIRMATION -> "PayU oczekuje na potwierdzenie. Saldo bez zmian."
+            TopupState.PENDING -> {
+                val url=result.checkoutUrl
+                if(openCheckout&&url!=null&&(newOrder||ask("Płatność oczekująca","Możesz wrócić do tej samej płatności testowej.","Otwórz PayU","Później"))) {
+                    returningFromPayu=true
+                    startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                    "Dokończ płatność na stronie PayU i wróć do aplikacji."
+                } else "PayU jeszcze nie potwierdziło płatności. Saldo bez zmian."
+            }
+        }
+    }
     override fun onResume() {
         super.onResume()
+        if(returningFromPayu&&::setup.isInitialized&&work?.isActive!=true&&online()) {
+            returningFromPayu=false
+            val wallet=runtime;val pending=setup.pendingTopup()
+            if(wallet!=null&&pending!=null){page=Page.FUNDS;launchAction("Sprawdzanie płatności PayU…"){continueTopup(wallet,pending,openCheckout=false)}}
+        }
         if(returningFromSecurity&&::setup.isInitialized&&runtime==null&&work?.isActive!=true) {
             returningFromSecurity=false;renderSetup(setup.config(),"")
         }
