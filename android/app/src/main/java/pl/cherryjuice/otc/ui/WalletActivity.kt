@@ -633,6 +633,7 @@ class WalletActivity:Activity() {
         return "Portfel zarejestrowany"
     }
     private fun renderSetup(c:SetupConfig?,message:String) {
+        hardwareCheck?.cancel();hardwareCheck=null
         if(c!=null) {
             screen(true)
             text("UnplugPay",28f,bold=true)
@@ -659,7 +660,7 @@ class WalletActivity:Activity() {
                 val report=preflight().inspect()
                 ensureActive()
                 profileChoice=report.selected
-                retryRegistration.isEnabled=report.selected!=null && online()
+                retryRegistration.isEnabled=report.selected!=null
                 if(report.selected==null) {
                     text("Telefon niezgodny",26f,Color.rgb(180,35,24),details,true)
                     showCompatibility(report,details)
