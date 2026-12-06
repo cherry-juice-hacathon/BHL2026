@@ -63,8 +63,8 @@ class AttestationVerifierTest {
 
     private fun verifier(newKeys: Boolean = true, revoked: Boolean = false, qualified: Boolean = true,
                          serials: Set<BigInteger> = emptySet(), roots: Set<X509Certificate> = setOf(root)) =
-        AttestationVerifier(AttestationPolicy(roots, listOf(ModelRule(model,newKeys,qualified)),
-            revokedSerials = serials, revokedModels = if (revoked) setOf(model) else emptySet(),
+        AttestationVerifier(AttestationPolicy(roots, listOf(ModelRule(model,newKeys,qualified,UsageLimitEvidence.ATTESTED), ModelRule(model,newKeys,qualified,UsageLimitEvidence.SOFTWARE_ENFORCED)),
+            revokedSerials = serials, revokedVariants = if (revoked) setOf(model to UsageLimitEvidence.ATTESTED, model to UsageLimitEvidence.SOFTWARE_ENFORCED) else emptySet(),
             minOsPatch = 202601))
 
     private fun reject(block: () -> Unit) {
@@ -81,6 +81,25 @@ class AttestationVerifierTest {
             assertEquals(UsageLimitEvidence.SOFTWARE_ENFORCED,result.usageLimit)
             assertTrue(result.experimental)
         }
+    }
+
+    @Test fun exactProfileAnd405ModeAreIndependent() {
+        val strong=model.copy(profile=HardwareProfile.STRONGBOX)
+        val rules=listOf(ModelRule(model,true,true,UsageLimitEvidence.ATTESTED),
+            ModelRule(model,false,true,UsageLimitEvidence.SOFTWARE_ENFORCED),
+            ModelRule(strong,false,true,UsageLimitEvidence.ATTESTED),
+            ModelRule(strong,false,true,UsageLimitEvidence.SOFTWARE_ENFORCED))
+        val policy=AttestationPolicy(setOf(root),rules,minOsPatch=202601)
+        val v=AttestationVerifier(policy)
+        assertEquals(UsageLimitEvidence.ATTESTED,v.verify(fixture(),challenge,ProofAge.NEW_KEY,now).usageLimit)
+        reject { v.verify(fixture(hardwareLimit=false),challenge,ProofAge.NEW_KEY,now) }
+        reject { v.verify(fixture(level=2),challenge,ProofAge.NEW_KEY,now) }
+        reject { v.verify(fixture(level=2,hardwareLimit=false),challenge,ProofAge.NEW_KEY,now) }
+        assertEquals(UsageLimitEvidence.SOFTWARE_ENFORCED,v.verify(fixture(hardwareLimit=false),challenge,ProofAge.HISTORICAL,now).usageLimit)
+        val revoked=AttestationVerifier(AttestationPolicy(setOf(root),rules,minOsPatch=202601,
+            revokedVariants=setOf(model to UsageLimitEvidence.SOFTWARE_ENFORCED)))
+        reject { revoked.verify(fixture(hardwareLimit=false),challenge,ProofAge.HISTORICAL,now) }
+        assertEquals(model,revoked.verify(fixture(),challenge,ProofAge.NEW_KEY,now).identity)
     }
 
     @Test fun rejectsSoftwareKeyAndUnlockedDevice() {

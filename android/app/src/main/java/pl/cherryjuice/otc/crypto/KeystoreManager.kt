@@ -20,7 +20,7 @@ class KeystoreManager(context: Context, private val verifier: AttestationVerifie
     private val keyguard = requireNotNull(context.getSystemService(KeyguardManager::class.java))
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    fun generateCoinKey(challenge: ByteArray, profile: HardwareProfile): CoinKey {
+    fun generateCoinKey(challenge: ByteArray, profile: HardwareProfile, observeProof: ((KeyAttestation)->Unit)? = null): CoinKey {
         require(challenge.size == 32)
         val nonce = challenge.copyOf()
         check(keyguard.isDeviceSecure) { "Secure screen lock required" }
@@ -48,6 +48,7 @@ class KeystoreManager(context: Context, private val verifier: AttestationVerifie
             check(info.securityLevel == expectedLevel && info.isUserAuthenticationRequired) { "Unexpected key security level or authentication" }
             val proof = KeyAttestation(pair.public.encoded,
                 requireNotNull(ks.getCertificateChain(alias)).map { it.encoded }, nonce)
+            observeProof?.invoke(proof)
             val verified = verifier.verify(proof, nonce, ProofAge.NEW_KEY)
             check(verified.identity.profile == profile)
             return CoinKey(alias, proof, verified)
