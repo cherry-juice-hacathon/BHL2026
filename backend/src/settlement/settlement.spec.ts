@@ -34,7 +34,7 @@ function fixture(softwareLimit=false,limit:number|null=1,duplicate=false){
  openssl('x509','-in','root.pem','-outform','DER','-out','root.der');const root=readFileSync(join(dir,'root.der'));
  const cfg:Config={network,key:issuerKey.privateKey,spki:pin,database:join(dir,'ledger.sqlite'),adminToken:'mock-only-token-not-for-production',issueBudget:50000n,
  policy:rec(1n,20000n,8n,50000n,262144n,128n,8n,604800n,65536n,86400n),
- attestation:{roots:[root],models:[{brand:'fixture',model:'mock',profile:1,newKeys:true,qualified:true},{brand:'Xiaomi',model:'24129PN74G',profile:1,newKeys:false,qualified:false}],minPatch:202601,allowExperimental:false,skewSeconds:0,mock:true}};
+ attestation:{roots:[root],models:[{brand:'fixture',model:'mock',profile:1,usageLimit:'hardware',newKeys:true,qualified:true},{brand:'fixture',model:'mock',profile:1,usageLimit:'software',newKeys:true,qualified:true},{brand:'Xiaomi',model:'24129PN74G',profile:1,usageLimit:'hardware',newKeys:false,qualified:false}],minPatch:202601,allowExperimental:false,skewSeconds:0,mock:true}};
  db=new LedgerDb(cfg);const issuer=new Issuer(cfg,db),settlement=new Settlement(issuer),wallet=kp(),wp=spki(wallet.publicKey),wid=walletId(wp);
  // Registration uses its own valid disposable attestation, independent of mint tag-405 tests.
  let registrationSerial=100;
@@ -245,7 +245,7 @@ test('demo reset requires opt-in, authenticated session, CSRF, explicit phrase a
  const previous=db.get('SELECT MAX(version) AS n FROM trust').n,meta=db.all('SELECT * FROM meta ORDER BY k');
  const res=await reset();expect(res.status).toBe(200);expect((await res.json()).trustVersion).toBe(previous+1);
  for(const row of db.all("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")){if(['meta','trust','outbox','policies'].includes(row.name))continue;expect(db.get('SELECT COUNT(*) AS n FROM '+row.name).n).toBe(0);}
- expect(db.all('SELECT * FROM meta ORDER BY k')).toEqual(meta);expect(db.get('SELECT COUNT(*) AS n FROM trust').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM outbox').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM policies').n).toBe(1);expect(f.issuer.models()).toEqual(cfg.attestation.models);expect(f.issuer.issuancePaused()).toBe(false);expect(db.get('SELECT COUNT(*) AS n FROM nodes').n).toBe(0);
+ expect(db.all('SELECT * FROM meta ORDER BY k')).toEqual(meta);expect(db.get('SELECT COUNT(*) AS n FROM trust').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM outbox').n).toBe(1);expect(db.get('SELECT COUNT(*) AS n FROM policies').n).toBe(1);expect(f.issuer.modelVariants()).toEqual(cfg.attestation.models.map(m=>({...m,archived:false,revoked:false})));expect(f.issuer.issuancePaused()).toBe(false);expect(db.get('SELECT COUNT(*) AS n FROM nodes').n).toBe(0);
  }finally{await app.close();}
 },30000);
 
@@ -287,9 +287,9 @@ test('registration rejects absent, unqualified, disabled, revoked and invalid ch
  reject('MODEL_NOT_LISTED','unknown','unknown');
  reject('MODEL_NOT_QUALIFIED','Xiaomi','24129PN74G');
  reject('ATTESTATION_INVALID','fixture','mock',true);
- db.run('INSERT INTO disabled_models VALUES(?,?,?)','fixture','mock',1);
+ db.run('INSERT INTO model_variants VALUES(?,?,?,?,1,0,0,0)','fixture','mock',1,'hardware');
  reject('NEW_KEYS_DISABLED','fixture','mock');
- db.run('INSERT INTO revoked_models VALUES(?,?,?)','fixture','mock',1);
+ db.run('UPDATE model_variants SET revoked=1 WHERE brand=? AND model=? AND profile=? AND usage=?','fixture','mock',1,'hardware');
  reject('MODEL_REVOKED','fixture','mock');
  const w=kp(),p=spki(w.publicKey),ch=bin(at(f.issuer.registrationChallenge(rec(f.network,p,'legacy')),0));
  expect(()=>f.issuer.register(rec(f.network,p,'legacy',ch,sign(w.privateKey,domain('OTC/REGISTER/v1',ch,p))))).toThrow('ATTESTATION_REQUIRED');
@@ -326,14 +326,10 @@ test('all four registration and mint combinations use the exact signed 405 mode 
  expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(2);
 },30000);
 
-test('upgrade republishes legacy trust monotonically without deleting coins',()=>{
+test('rejects a database with grouped device permissions without deleting financial records',()=>{
  const f=fixture(),previous=db.get('SELECT MAX(version) AS n FROM trust').n;
- expect(f.issuer.modelVariants().filter(m=>m.brand==='fixture'&&m.newKeys)).toHaveLength(2);
- db.run("DELETE FROM meta WHERE k='variant_policy_v1'");
- const reopened=new Issuer(f.issuer.cfg,db);
- expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(previous+1);
+ db.sql.exec('CREATE TABLE managed_models(brand TEXT)');
+ expect(()=>new LedgerDb(f.issuer.cfg)).toThrow('Old grouped device-policy database');
  expect(db.get('SELECT COUNT(*) AS n FROM coins').n).toBe(1);
- expect(reopened.modelVariants().filter(m=>m.brand==='fixture'&&m.newKeys)).toHaveLength(2);
- new Issuer(f.issuer.cfg,db);
- expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(previous+1);
+ expect(db.get('SELECT MAX(version) AS n FROM trust').n).toBe(previous);
 },30000);
