@@ -41,7 +41,7 @@ export class AdminWebController {
    case 'events':return this.admin.events(this.bearer,after||'0').map(x=>({...x,note:this.note('events',String(x.id))}));
    case 'reports':return d.all('SELECT hash,wallet,length(body) AS bytes,length(result) AS resultBytes FROM reports WHERE hash>? ORDER BY hash LIMIT 100',after).map(x=>({...x,note:this.note('reports',x.hash)}));
    case 'settlements':return d.all('SELECT id,kind,coin,wallet FROM online_results WHERE id>? ORDER BY id LIMIT 100',after).map(x=>({...x,note:this.note('settlements',x.id)}));
-   case 'models':return this.issuer.models().map(m=>({...m,newKeys:this.issuer.newKeys(m),archived:this.issuer.modelArchived(m),eligible:m.qualified||this.issuer.cfg.attestation.allowExperimental,revoked:!!d.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile)}));
+   case 'models':return this.issuer.modelVariants().map(m=>({...m,eligible:(m.qualified||this.issuer.cfg.attestation.allowExperimental)&&m.newKeys&&!m.revoked}));
    case 'registrations':return d.all('SELECT challenge,name,expires,used FROM registration WHERE challenge>? ORDER BY challenge LIMIT 100',after);
    case 'serials':return d.all('SELECT serial FROM revoked_serials WHERE serial>? ORDER BY serial LIMIT 100',after).map(x=>({...x,note:this.note('serials',x.serial)}));
    default:throw new NotFoundException();
@@ -59,12 +59,24 @@ export class AdminWebController {
   this.sessions.get(cookie,csrf,true);const b=body as Record<string,unknown>;const d=this.issuer.db;
   try{
    check(b&&typeof b==='object'&&!Array.isArray(b));
-   if(b.action==='revoke'){const kind=b.kind;if(kind==='wallet')return this.admin.revoke(this.bearer,{kind,wallet:b.wallet});if(kind==='serial')return this.admin.revoke(this.bearer,{kind,serial:b.serial});if(kind==='model')return this.admin.revoke(this.bearer,{kind,brand:b.brand,model:b.model,profile:b.profile});throw Error();}
+   if(b.action==='revoke'){const kind=b.kind;if(kind==='wallet')return this.admin.revoke(this.bearer,{kind,wallet:b.wallet});if(kind==='serial')return this.admin.revoke(this.bearer,{kind,serial:b.serial});if(kind==='model')return this.admin.revoke(this.bearer,{kind,brand:b.brand,model:b.model,profile:b.profile,usageLimit:b.usageLimit});throw Error();}
    return d.tx(()=>{
     let event:Record<string,unknown>;
-    if(b.action==='model_save'||b.action==='model_archive'){
+    if(b.action==='variant_save'||b.action==='variant_archive'){
+     const brand=b.brand,model=b.model,profile=b.profile,usage=b.usageLimit;
+     check(typeof brand==='string'&&typeof model==='string'&&brand.trim()===brand&&model.trim()===model&&Buffer.byteLength(brand)>0&&Buffer.byteLength(brand)<=128&&Buffer.byteLength(model)>0&&Buffer.byteLength(model)<=128&&!/[\x00-\x1f\x7f]/.test(brand+model)&&(profile===1||profile===2)&&(usage==='hardware'||usage==='software'));
+     const old=this.issuer.modelVariants().find(m=>m.brand===brand&&m.model===model&&m.profile===profile&&m.usageLimit===usage);
+     check(!old?.revoked&&!d.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',brand,model,profile));
+     const archived=b.action==='variant_archive';
+     if(archived)check(old);else check(typeof b.enabled==='boolean');
+     const enabled=!archived&&b.enabled===true,qualified=!!old?.qualified||enabled;
+     check(old||this.issuer.modelVariants().length<512,'Variant capacity');
+     d.run('INSERT INTO model_variants(brand,model,profile,usage,qualified,new_keys,archived,revoked) VALUES(?,?,?,?,?,?,?,0) ON CONFLICT(brand,model,profile,usage) DO UPDATE SET qualified=excluded.qualified,new_keys=excluded.new_keys,archived=excluded.archived',brand,model,profile,usage,Number(qualified),Number(enabled),Number(archived));
+     event={action:b.action,brand,model,profile,usageLimit:usage,qualified,enabled,archived};
+    }else if(b.action==='model_save'||b.action==='model_archive'){
      const brand=b.brand,model=b.model,profile=b.profile;
      check(typeof brand==='string'&&typeof model==='string'&&brand.trim()===brand&&model.trim()===model&&Buffer.byteLength(brand)>0&&Buffer.byteLength(brand)<=128&&Buffer.byteLength(model)>0&&Buffer.byteLength(model)<=128&&!/[\x00-\x1f\x7f]/.test(brand+model)&&(profile===1||profile===2));
+     check(!d.get('SELECT 1 FROM model_variants WHERE brand=? AND model=? AND profile=?',brand,model,profile),'Use variant actions');
      const old=this.issuer.models().find(m=>m.brand===brand&&m.model===model&&m.profile===profile);
      check(!d.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',brand,model,profile));
      let qualified:boolean,enabled:boolean,archived:boolean;
@@ -97,7 +109,7 @@ export class AdminWebController {
      const result=d.run('DELETE FROM registration WHERE challenge=? AND expires<?',b.challenge,now());check(Number(result.changes)===1);
      event={action:'registration_delete',challenge:b.challenge};
     }else if(b.action==='model_keys'){
-     check(typeof b.enabled==='boolean');const m=this.issuer.models().find(m=>m.brand===b.brand&&m.model===b.model&&m.profile===b.profile);check(m);
+     check(typeof b.enabled==='boolean');const m=this.issuer.models().find(m=>m.brand===b.brand&&m.model===b.model&&m.profile===b.profile);check(m);check(!d.get('SELECT 1 FROM model_variants WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile),'Use variant actions');
      if(b.enabled){check(!this.issuer.modelArchived(m));check(m.qualified||this.issuer.cfg.attestation.allowExperimental);check(!d.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile));d.run('DELETE FROM disabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile);d.run('INSERT OR IGNORE INTO enabled_models VALUES(?,?,?)',m.brand,m.model,m.profile);}
      else{d.run('DELETE FROM enabled_models WHERE brand=? AND model=? AND profile=?',m.brand,m.model,m.profile);d.run('INSERT OR IGNORE INTO disabled_models VALUES(?,?,?)',m.brand,m.model,m.profile);}
      event={action:'model_keys',brand:m.brand,model:m.model,profile:m.profile,enabled:b.enabled};
@@ -108,7 +120,7 @@ export class AdminWebController {
     }else if(b.action==='publish_trust'){event={action:'publish_trust'};}
     else throw Error();
     d.run('INSERT INTO outbox(kind,body,created) VALUES(?,?,?)','ADMIN_ACTION',JSON.stringify(event),now());
-    if(['model_save','model_archive','model_keys','quarantine','publish_trust'].includes(String(b.action)))this.issuer.publishTrust();
+    if(['variant_save','variant_archive','model_save','model_archive','model_keys','quarantine','publish_trust'].includes(String(b.action)))this.issuer.publishTrust();
     return {ok:true,trustVersion:d.get('SELECT MAX(version) AS n FROM trust').n};
    });
   }catch{throw new BadRequestException('Operation rejected by issuer policy');}
