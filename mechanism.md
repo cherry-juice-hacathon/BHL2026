@@ -425,7 +425,7 @@ Własność i kwota wynikają z podpisanego dokumentu pochodzenia. Każde wejśc
 
 Flagi systemowe `android.hardware.keystore.single_use_key` / `limited_use_key` są **wskazówką lokalną, nie dowodem**. Test (§6.2) pokazał, że urządzenia mogą nie deklarować flag, a mimo to atestować limit jako egzekwowany sprzętowo. O przyjęciu klucza decyduje wyłącznie atestacja oraz lista dozwolonych modeli w pakiecie zaufania.
 
-**Kwalifikacja modelu i profilu.** Model trafia na listę dozwolonych dla danego profilu (StrongBox lub TEE) dopiero po kwalifikacji, która dla tego profilu potwierdza:
+**Kwalifikacja modelu i profilu.** Pełna kwalifikacja modelu dla danego profilu (StrongBox lub TEE) wymaga poniższych testów. Wpis eksperymentalny do demonstracyjnej listy dozwolonych jest możliwy przed pełną kwalifikacją zgodnie z polityką emitenta:
 
 1. wiarygodną atestację `usageCountLimit [405] = 1` w hardwareEnforced,
 2. odrzucenie drugiego podpisu po restarcie urządzenia,
@@ -853,13 +853,15 @@ verifyBinding(out, bundle):
 
 **Granice parsera i rozmiaru.** Przed READY liczymy długość kanonicznej kompletnej paczki (włącznie z opakowaniem, receipt i dokładną liczbą witnessów) przy maksymalnej dopuszczalnej długości DER podpisu P-256 (72 bajty na podpis, z narzutem CBOR). Przy odbiorze podpisów sprawdzamy rzeczywisty rozmiar, liczbę i kanoniczność. Duże PREPARE i REPLAY idą jako stream z limitem bajtów przed alokacją i dekodowaniem (§15). Zmiana limitów transportu może uniemożliwić wznowienie niezaakceptowanej płatności; zapisany ACK można zawsze odzyskać krótkim RESUME w granicach limitu sterującego.
 
-Należy weryfikować wszystkie gałęzie historii aż do emisji, nie tylko ostatni transfer. Nie wolno sumować przodka i potomka jako odrębnych pieniędzy ani wielokrotnie liczyć współdzielonych przodków. Konflikt dwóch ważnych transakcji wydających to samo wejście oznacza naruszenie założenia sprzętowego lub kryptograficznego — portfel oznacza gałęzie jako sporne (kwarantanna), nie wybiera zwycięzcy i zgłasza dowód przy najbliższym rozliczeniu.
+Należy weryfikować wszystkie gałęzie historii aż do emisji, nie tylko ostatni transfer. Nie wolno sumować przodka i potomka jako odrębnych pieniędzy ani wielokrotnie liczyć współdzielonych przodków. Konflikt dwóch ważnych transakcji wydających to samo wejście oznacza podwójne wydanie; przy sprzętowym limicie naruszenie założenia sprzętowego lub kryptograficznego — portfel oznacza gałęzie jako sporne (kwarantanna), nie wybiera zwycięzcy i zgłasza dowód przy najbliższym rozliczeniu.
 
 Węzeł brakujący w paczce może pochodzić tylko z lokalnego cache dowodów zweryfikowanych wcześniej w całości. Odwołania i kwarantannę sprawdza się dla niego ponownie według bieżącego pakietu zaufania; brak elementu w cache nie omija walidacji.
 
 ---
 
-## 10. Dlaczego kopia telefonu nie tworzy pieniędzy
+## 10. Dlaczego kopia telefonu nie tworzy pieniędzy przy sprzętowym limicie
+
+Poniższy argument i diagram obowiązują wyłącznie dla zakwalifikowanego sprzętowego limitu. Dla fallbacku programowego odtworzenie stanu może umożliwić drugi podpis i podwójne wydanie offline; odbiorca nie ma gwarancji wykrycia przed synchronizacją.
 
 ```mermaid
 flowchart TD
@@ -1262,7 +1264,7 @@ Blokada `ledger_lock` obejmuje także odczyt wyników, aktualną kwalifikację, 
 |---|---|
 | Zmiana kwoty lub odbiorcy | Podpis całego `tx_body`; oferta podpisana przez odbiorcę |
 | Fałszywa emisja | Przypięty klucz emitenta w pakiecie zaufania |
-| Drugi transfer tej samej monety | Sprzętowy budżet jednego podpisu |
+| Drugi transfer tej samej monety | Sprzętowy budżet jednego podpisu tylko przy sprzętowym limicie; fallback nie zapewnia tej ochrony |
 | Kopia systemu lub keybloba | Warunkowa odporność sprzętowa (§6.2); wykrycie przy rozliczeniu (§11) |
 | Klon na inne urządzenie | Nieeksportowalny klucz |
 | Fałszywy certyfikat lub emulator | Walidacja korzenia, SPKI, challenge, profilu i listy modeli |
@@ -1338,13 +1340,13 @@ Ekrany:
 
 | ID | Decyzja | Uzasadnienie | Konsekwencja |
 |---|---|---|---|
-| D1 | Sprzętowy klucz jednorazowy na każdą monetę (UTXO) | Jedyny dostępny dla aplikacji stan, którego rollback nie przywraca | Wymaga urządzeń z `[405]` w hardwareEnforced |
+| D1 | Sprzętowy klucz jednorazowy na każdą monetę (UTXO) | Stan sprzętowy przy potwierdzonej kwalifikacji | Gwarancja tylko z `[405]` w hardwareEnforced; fallback D11 jej nie zapewnia |
 | D2 | Otrzymane środki można wydać dalej offline | Odbiorca może zapłacić dalej bez sieci | Ryzyko rozejścia fałszywych monet przy złamaniu sprzętu → D3, D4 |
 | D3 | Warstwa rozliczenia z wykrywaniem konfliktów i odwołaniami | Druga linia obrony; wymóg obsługi synchronizacji i konfliktów | Serwer emitenta i panel emitenta |
 | D4 | Konfigurowalne limity wartości monety i salda portfela; techniczne limity paczki i grafu | Ograniczenie wartości pojedynczej monety, salda portfela i rozmiaru danych (nie globalny limit strat) | Moneta z dowodem przekraczającym limity techniczne wymaga odświeżenia online |
 | D5 | Certyfikaty portfeli, podpisane oferty i `owner_wallet_id` z `KeyBinding` w każdym wyjściu; rejestracja bez obowiązkowej weryfikacji tożsamości | Zamknięty krąg zarejestrowanych portfeli, jednoznaczne przypisanie monet do portfeli, audyt obiegu, nazwa odbiorcy na ekranie | `wallet_id` jawny dla uczestników otrzymujących DAG; korelacja to zamierzona cecha audytowa; blokada portfela nie identyfikuje osoby |
 | D6 | Lista dozwolonych modeli w atestacji | Flagi systemowe są niewiarygodne; trwałość zużycia trzeba testować per model | Nowe modele wymagają testu i aktualizacji pakietu zaufania |
-| D7 | Profil TEE dopuszczony obok StrongBox | Oba profile atestują `[405]` sprzętowo; StrongBox bywa wolniejszy | Każdy model i profil wymaga kwalifikacji (§6.1), do tego czasu wyniki są eksperymentalne; polityka może zawęzić do StrongBox |
+| D7 | Profil TEE dopuszczony obok StrongBox | Oba profile mogą atestować `[405]`; sprzętowy limit ma pierwszeństwo, StrongBox wygrywa przy równym poziomie | Każdy model i profil wymaga kwalifikacji (§6.1), do tego czasu wyniki są eksperymentalne; polityka może zawęzić do StrongBox |
 | D8 | Nearby Connections zamiast własnego BLE GATT + Noise | Szyfrowanie, podział danych i porównanie tokenu bez własnej implementacji | Zależność od Google Play services, brak wsparcia na urządzeniach bez tej usługi; transport za wymiennym interfejsem, więc własny BLE, NFC lub Noise można dodać bez zmiany protokołu |
 | D9 | Deterministyczny CBOR (RFC 8949) ze ścisłym profilem już w MVP | Standard z gotowymi bibliotekami; bez projektowania własnego formatu na hackathon | Trzeba potwierdzić, że biblioteki egzekwują profil; dodatkowa kontrola przez ponowne kodowanie |
 | D10 | Brak usług w tle; odwołania wędrują przy płatnościach | Oszczędność baterii, ograniczenia Androida | Odwołania docierają z opóźnieniem zależnym od ruchu |

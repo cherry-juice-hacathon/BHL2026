@@ -37,7 +37,7 @@ class AttestationPreflightTest {
     @Test fun softwareLimitWarnsAndWrongLimitFails() {
         assertTrue(report(fixture(software=true)).compatible)
         assertEquals(CheckState.INFO,limit(report(fixture(software=true))).state)
-        assertTrue(limit(report(fixture(software=true))).detail.contains("programowej"))
+        assertTrue(limit(report(fixture(software=true))).detail.contains("programowa"))
         assertFalse(report(fixture(limit=2)).compatible)
     }
     @Test fun validTagsPassAndOldPatchFails() {

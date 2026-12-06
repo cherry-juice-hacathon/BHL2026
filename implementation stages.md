@@ -54,13 +54,13 @@ The tracker describes code present in this revision, including the current PR. *
 | Z13 | P1 | Redeem and refresh | Partial | Wire schemas and identifiers, issuer idempotent redeem/REFRESH ledger and signed results | Android interoperability, test execution and dispute handling |
 | Z14 | P1 | Issuer dashboard | Partial | Admin summary, wallet/coin/conflict/event APIs and revocation | Web interface, audit UX and verification |
 | Z15 | P1 | Separate MOCK network | Partial | Derived distinct MOCK network, separate issuer/database/root fixtures and signed conflict test | Distributed Android MOCK demo and test execution |
-| Z16 | P1 | Wallet interface | Partial | Pinned RP connection, automatic activation and foreground reconnect synchronization; attestation-only compatibility onboarding with colored failure details (no diagnostic/profile controls), signed transfer and recovery UI, amount keypad, real transaction history, online status, neutral OTC display denomination and UnplugPay branding and accessibility labels | Recheck build/tests and physical-device UX; no full hardware qualification claim |
+| Z16 | P1 | Wallet interface | Partial | Pinned RP connection, automatic activation and foreground reconnect synchronization; attestation-only compatibility onboarding with colored failure details and amber software-405 fallback (no diagnostic/profile controls), signed transfer and recovery UI, amount keypad, real transaction history, online status, neutral OTC display denomination and UnplugPay branding and accessibility labels | Recheck build/tests and physical-device UX; no full hardware qualification claim |
 
 Backend: NestJS, health, protocol and crypto foundation; issuer registration, issuance and settlement code present; admin API and isolated backend MOCK test source added; web dashboard and verification pending. P2 items remain in §21.1; track them here when work begins.
 
 ## Verification and blockers
 
-- Branch `allow-program-enforced-405-tag`: Android preflight/registration, pinned verification, issuer/settlement and documentation updated for hardware-first software-limit fallback. New tests are source only until CI runs; physical qualification and offline double-spend resistance are not established for software enforcement. Existing wallet profile remains fixed.
+- Branch `allow-program-enforced-405-tag`: Android preflight/registration, pinned verification, issuer/settlement and documentation updated for hardware-first software-limit fallback. New parser, selection, issuer/settlement, and updated opt-in device tests are source only until CI runs; physical qualification and offline double-spend resistance are not established for software enforcement. Existing wallet profile remains fixed.
 
 - Container CI in PR #20 initially failed because the slim build image lacked the OpenSSL CLI required by six settlement tests (run 47579490135); the Dockerfile now installs it in the build stage only. Repeat container build and GHCR publication verification pending; no deployment performed. Backend currently lacks a committed npm lockfile, so dependency resolution is not fully reproducible.
 
