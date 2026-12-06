@@ -66,7 +66,7 @@ export class AdminWebController {
      const brand=b.brand,model=b.model,profile=b.profile,usage=b.usageLimit;
      check(typeof brand==='string'&&typeof model==='string'&&brand.trim()===brand&&model.trim()===model&&Buffer.byteLength(brand)>0&&Buffer.byteLength(brand)<=128&&Buffer.byteLength(model)>0&&Buffer.byteLength(model)<=128&&!/[\x00-\x1f\x7f]/.test(brand+model)&&(profile===1||profile===2)&&(usage==='hardware'||usage==='software'));
      const old=this.issuer.modelVariants().find(m=>m.brand===brand&&m.model===model&&m.profile===profile&&m.usageLimit===usage);
-     check(!old?.revoked&&!d.get('SELECT 1 FROM revoked_models WHERE brand=? AND model=? AND profile=?',brand,model,profile));
+     check(!old?.revoked);
      const archived=b.action==='variant_archive';
      if(archived)check(old);else check(typeof b.enabled==='boolean');
      const enabled=!archived&&b.enabled===true,qualified=!!old?.qualified||enabled;
