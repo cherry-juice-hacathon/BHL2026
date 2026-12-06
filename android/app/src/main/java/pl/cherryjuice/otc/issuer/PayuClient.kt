@@ -3,6 +3,7 @@ package pl.cherryjuice.otc.issuer
 import android.content.Context
 import pl.cherryjuice.otc.crypto.WalletKeyStore
 import pl.cherryjuice.otc.protocol.*
+import pl.cherryjuice.otc.proof.*
 import pl.cherryjuice.otc.wallet.WalletRuntime
 import java.net.URI
 import kotlinx.coroutines.Dispatchers
